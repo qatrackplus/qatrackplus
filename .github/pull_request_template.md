@@ -48,7 +48,7 @@ _Confirm which branch this targets (e.g. master)._
 - [ ] Docs updated under `docs/` if behaviour, settings, or APIs changed.
 - [ ] If you think this could be user-facing, please add a new file as
   `changes/<user>_<purpose>.md`, rather than an edit to `release_notes.md`
-  (see `changes/README.md`, the previous behavior was leading to unnecessary commit conflicts).
+  (see `changes/README.md`, the previous behaviour was leading to unnecessary commit conflicts).
 - [ ] No secrets, debug code, or stray `print`/`console.log` left in.
 
 ### Review Code

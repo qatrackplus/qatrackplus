@@ -2,7 +2,8 @@
 
 Notes go in ``changes/<user>_<purpose>.md`` (see ``changes/README.md``). Only a release
 adds bullets or headings to ``release_notes.md``, and a release is recognisable because
-it deletes the ``changes/`` files it merged and leaves none behind.
+it deletes the ``changes/`` files it merged and leaves none behind. Each file in
+``changes/`` is checked too: its name, and that it holds bullets and no heading.
 
 Usage: ``python scripts/check_release_notes.py <base-ref>``
 """
@@ -14,6 +15,8 @@ import sys
 NOTES = 'release_notes.md'
 # A Markdown bullet (* - +) or ATX heading, indented by up to three spaces.
 NOTE_LINE = re.compile(r'^ {0,3}(?:[*+-] |#{1,6}(?: |$))')
+# <user>_<purpose>.md: a GitHub handle, then a lowercase, hyphenated slug.
+NOTE_NAME = re.compile(r'^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?_[a-z0-9]+(?:-[a-z0-9]+)*\.md$')
 
 
 def added_note_lines(diff):
@@ -58,12 +61,28 @@ def problem(diff, name_status, tree_listing=''):
     )
 
 
+def note_file_problems(name, text):
+    """What is wrong with one ``changes/`` file: its name, no bullet, or a heading."""
+    problems = []
+    if not NOTE_NAME.match(name):
+        problems.append('changes/%s: name it <user>_<purpose>.md, with a lowercase, hyphenated purpose' % name)
+    lines = text.splitlines()
+    if not any(line.startswith('* ') for line in lines):
+        problems.append("changes/%s has no '* ' bullet" % name)
+    if any(re.match(r' {0,3}#', line) for line in lines):
+        problems.append('changes/%s has a heading; the release decides which version it goes under' % name)
+    return problems
+
+
 class GitError(Exception):
     pass
 
 
 def git(*args):
-    result = subprocess.run(['git', *args], capture_output=True, text=True)
+    try:
+        result = subprocess.run(['git', *args], capture_output=True, text=True)
+    except OSError as error:
+        raise GitError('could not run git: %s' % error) from error
     if result.returncode:
         raise GitError('git %s failed: %s' % (' '.join(args), result.stderr.strip()))
     return result.stdout
@@ -76,18 +95,22 @@ def main(argv=None):
         return 2
     span = '%s...HEAD' % argv[0]
     try:
+        listing = git('ls-tree', '-r', '--name-only', 'HEAD', '--', 'changes/')
         message = problem(
             git('diff', '-U0', span, '--', NOTES),
             git('diff', '--name-status', span, '--', 'changes/'),
-            git('ls-tree', '-r', '--name-only', 'HEAD', '--', 'changes/'),
+            listing,
         )
+        problems = [message] if message else []
+        for path in remaining_change_files(listing):
+            problems += note_file_problems(path[len('changes/'):], git('show', 'HEAD:%s' % path))
     except GitError as error:
         print(error, file=sys.stderr)
         return 2
-    if message:
-        print(message, file=sys.stderr)
+    if problems:
+        print('\n'.join(problems), file=sys.stderr)
         return 1
-    print('%s: no notes added outside a release' % NOTES)
+    print('%s: no notes added outside a release, and every note file is well formed' % NOTES)
     return 0
 
 

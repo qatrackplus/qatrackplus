@@ -24,7 +24,6 @@ The release manager moves every file's bullets under the new version's heading i
 onto a release branch brings its file with it, so its note is merged there, at
 that branch's next release.
 
-`qatrack/qatrack_core/tests/test_release_note_files.py` checks the file names and
-that each file holds at least one bullet. The *Release notes* workflow fails a pull
-request that adds bullets or headings to `release_notes.md` unless it also deletes
-every file here, which only a release does.
+The *Release notes* workflow checks each file's name, and that it holds at least one
+bullet and no heading. It also fails a pull request that adds bullets or headings to
+`release_notes.md` unless it deletes every file here, which only a release does.

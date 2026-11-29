@@ -1,5 +1,8 @@
 """``scripts/check_release_notes.py``, fed diffs rather than a repository."""
 
+import subprocess
+from unittest import mock
+
 import pytest
 
 from scripts import check_release_notes
@@ -64,3 +67,45 @@ def test_prose_and_removals_are_allowed():
 
 def test_no_change_at_all_passes():
     assert problem('', '') is None
+
+
+def test_no_git_on_the_path_fails_with_a_message_not_a_traceback(capsys):
+    with mock.patch.object(check_release_notes.subprocess, 'run', side_effect=FileNotFoundError('git')):
+        assert check_release_notes.main(['develop']) == 2
+    assert 'could not run git' in capsys.readouterr().err
+
+
+def fake_git(files):
+    """git as main() calls it, for a tree whose changes/ holds `files` and a diff that adds no note."""
+
+    def run(args, **kwargs):
+        if args[1] == 'ls-tree':
+            out = ''.join('changes/%s\n' % name for name in ['README.md', *files])
+        elif args[1] == 'show':
+            out = files[args[2][len('HEAD:changes/'):]]
+        else:
+            out = ''
+        return subprocess.CompletedProcess(args, 0, out, '')
+
+    return run
+
+
+def test_a_misnamed_note_file_fails_the_check(capsys):
+    files = {'nsmela_docker_port.md': '* **Docker**: something changed.\n'}
+    with mock.patch.object(check_release_notes.subprocess, 'run', side_effect=fake_git(files)):
+        assert check_release_notes.main(['develop']) == 1
+    assert 'nsmela_docker_port.md: name it' in capsys.readouterr().err
+
+
+def test_a_note_file_with_a_heading_fails_the_check(capsys):
+    files = {'nsmela_docker-port.md': '## 4.0.3\n* **Docker**: something changed.\n'}
+    with mock.patch.object(check_release_notes.subprocess, 'run', side_effect=fake_git(files)):
+        assert check_release_notes.main(['develop']) == 1
+    assert 'has a heading' in capsys.readouterr().err
+
+
+def test_well_formed_note_files_pass(capsys):
+    files = {'nsmela_docker-port.md': '* **Docker**: something changed.\n'}
+    with mock.patch.object(check_release_notes.subprocess, 'run', side_effect=fake_git(files)):
+        assert check_release_notes.main(['develop']) == 0
+    assert 'well formed' in capsys.readouterr().out
