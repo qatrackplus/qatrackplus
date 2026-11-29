@@ -1,0 +1,1 @@
+* **Service log**: `loaddata` of service logs into a populated database no longer aborts with *ServiceEvent matching query does not exist* when a log arrives before its service event, and no longer sends a notification email for every service log it loads.
