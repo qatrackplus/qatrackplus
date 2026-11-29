@@ -40,6 +40,9 @@ and modify QATrack+ without git, if you want to contribute code back to the
 QATrack+ project, or keep track of your changes, you will need to learn about
 git.
 
+For development, git is required and must be on your ``PATH``: the project's own
+checks run it, for example ``scripts/check_release_notes.py``.
+
 You can download and install git from https://git-scm.com. After you have git
 installed it is recommended you go through a git tutorial to learn about git
 branches, commiting code and pull requests. There are many tutorials available
