@@ -6,10 +6,16 @@ check "Yes" for everything else. A default of `False` reached the page as JSON
 submit it.
 
 The server now sends Boolean defaults as 0 or 1 (see
-`test_views.TestComposite.test_boolean_default_false_is_sent_as_0`), and the
-widget accepts `true`/`false` as well as 1/0 and selects nothing for anything
-else. There is no JavaScript test runner in this project, so, like
-`test_wraparound_formatting.py`, this pins the JavaScript from Python.
+`test_views.TestComposite.test_boolean_default_false_is_sent_as_0`). The widget
+still turns a JS boolean into 1/0, because autosaves made before the fix hold
+one. Only exactly 0 or 1 then selects a radio, chosen by its `value` attribute;
+anything else selects nothing.
+
+There is no JavaScript test runner in this project, so, like
+`test_wraparound_formatting.py`, this pins the JavaScript from Python. Any such
+pin has to look at the source text. Each assertion below names one mechanism
+rather than a particular way of writing the branch, so the code can be
+reworded without breaking them, as long as it keeps working the same way.
 """
 
 import os
@@ -35,11 +41,15 @@ def boolean_arm():
 
 class TestBooleanSetValue:
 
-    def test_false_is_no(self):
-        assert 'value === false' in boolean_arm()
+    def test_js_booleans_are_converted(self):
+        """`false` from an older autosave must count as No, not fall through to nothing or Yes."""
+        assert re.search(r'typeof value === ["\']boolean["\']', boolean_arm())
 
-    def test_true_is_yes(self):
-        assert 'value === true' in boolean_arm()
+    def test_radio_is_chosen_by_its_value(self):
+        """Select the radio whose value matches, not one picked by its position."""
+        arm = boolean_arm()
+        assert '[value=' in arm
+        assert not re.search(r'self\.inputs\[[^\]]*\]', arm), 'a radio is still picked by its index'
 
     def test_yes_is_not_the_fallback(self):
         """The old code checked Yes for anything that was not exactly 0."""
