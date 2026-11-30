@@ -100,30 +100,48 @@ def should_update_schedule(date, due_date, frequency):
 
 
 def specific_dates(recurrence):
-    """The specific dates (RDATEs) of a recurrence that are not excluded, in order"""
+    """The specific dates (RDATEs) of a recurrence that are not excluded, in order.
+
+    Both kinds of exclusion count: an EXDATE, and an EXRULE that the date
+    falls on.
+    """
     excluded = set(recurrence.exdates)
-    return sorted(d for d in recurrence.rdates if d not in excluded)
+    dates = sorted(d for d in recurrence.rdates if d not in excluded)
+    if dates and recurrence.exrules:
+        # the rule set applies the EXRULEs; it needs a start to count them from
+        ruleset = recurrence.to_dateutil_rruleset(dtstart=recurrence.dtstart or dates[0])
+        dates = [d for d in dates if d in ruleset]
+    return dates
 
 
 def calc_nominal_interval(recurrence):
     """Calculate avg number of days between tests for ordering purposes"""
 
-    dates = specific_dates(recurrence)
-    if not recurrence.rrules and len(dates) > 1:
+    days = []
+    if not recurrence.rrules:
         # Made of specific dates only (#654). The general calculation below
         # only looks at 2012-2017, so dates outside that range would give the
         # length of the range instead; use the mean gap between the dates.
-        # Count calendar days, so a change to daylight saving time does not
-        # make a 92 day gap 91.96 days.
-        days = [timezone.localtime(d).date() for d in dates]
-        deltas = [(d2 - d1).days for d1, d2 in zip(days, days[1:])]
-        return sum(deltas) / len(deltas)
+        # Count distinct calendar days: a change to daylight saving time
+        # should not make a 92 day gap 91.96 days, and two times on the same
+        # day should not add a gap of 0 days.
+        days = sorted({
+            (timezone.localtime(d) if timezone.is_aware(d) else d).date() for d in specific_dates(recurrence)
+        })
+        if len(days) > 1:
+            deltas = [(d2 - d1).days for d1, d2 in zip(days, days[1:])]
+            return sum(deltas) / len(deltas)
 
     tz = timezone.get_current_timezone()
-    occurrences = recurrence.occurrences(
-        dtstart=timezone.datetime(2012, 1, 1).replace(tzinfo=tz),
-        dtend=end_of_day(timezone.datetime(2017, 12, 31).replace(tzinfo=tz)),
-    )
+    sample_start = timezone.datetime(2012, 1, 1).replace(tzinfo=tz)
+    sample_end = end_of_day(timezone.datetime(2017, 12, 31).replace(tzinfo=tz))
+
+    if not recurrence.rrules and len(days) == 1:
+        # A single date has no gap. Sort it after every repeating schedule,
+        # with the span of the sample below, which is what it got before.
+        return (sample_end - sample_start).total_seconds() / (60 * 60 * 24)
+
+    occurrences = recurrence.occurrences(dtstart=sample_start, dtend=sample_end)
     deltas = [(t2 - t1).total_seconds() / (60 * 60 * 24) for t1, t2 in zip(occurrences, occurrences[1:])]
     return sum(deltas) / len(deltas) if deltas else None
 

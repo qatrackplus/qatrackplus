@@ -469,6 +469,19 @@ class TestSpecificDatesFrequency(TestCase):
         )
         assert scheduling.calc_nominal_interval(r)
 
+    def test_naive_dates_do_not_raise(self):
+        r = recurrence.Recurrence(rdates=[timezone.datetime(2026, 3, 1), timezone.datetime(2026, 6, 1)])
+        assert scheduling.calc_nominal_interval(r) == 92
+
+    def test_specific_dates_leave_out_exrule_matches(self):
+        sunday, monday = (timezone.datetime(2026, 3, d).replace(tzinfo=self.tz) for d in (1, 2))
+        r = recurrence.Recurrence(
+            rdates=[sunday, monday],
+            exrules=[recurrence.Rule(recurrence.WEEKLY, byday=[recurrence.SU])],
+            dtstart=timezone.datetime(2012, 1, 1).replace(tzinfo=self.tz),
+        )
+        assert scheduling.specific_dates(r) == [monday]
+
     def test_due_date_is_next_specific_date(self):
         completed = timezone.datetime(2026, 3, 2, 10).replace(tzinfo=self.tz)
         due = scheduling.calc_due_date(completed, None, self.frequency)

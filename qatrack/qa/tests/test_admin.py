@@ -1141,3 +1141,27 @@ class TestFrequencyForm(TestCase):
         form = self.form("")
         assert not form.is_valid()
         assert 'recurrences' in form.errors
+
+    def test_two_times_on_one_day_saves(self):
+        """Two dates on the same day are one gap of 0 days, not "zero occurences" """
+        form = self.form("RDATE:20260301T050000Z\nRDATE:20260301T170000Z")
+        assert form.is_valid(), form.errors
+
+    def test_same_day_dates_do_not_change_the_interval(self):
+        form = self.form("RDATE:20260301T050000Z\nRDATE:20260301T170000Z\nRDATE:20260601T040000Z")
+        assert form.is_valid(), form.errors
+        frequency = form.save()
+        frequency.refresh_from_db()
+        assert frequency.nominal_interval == 92
+
+    def test_every_date_excluded_by_exrule_fails(self):
+        # 1 and 8 March 2026 are both Sundays
+        form = self.form("RDATE:20260301T050000Z\nRDATE:20260308T050000Z\nEXRULE:FREQ=WEEKLY;BYDAY=SU")
+        assert not form.is_valid()
+        # "zero occurences" or "exclusion rules only": either way, not saved
+        assert 'recurrences' in form.errors
+
+    def test_some_dates_excluded_by_exrule_saves(self):
+        # 2 March 2026 is a Monday, so the Sunday exclusion leaves it
+        form = self.form("RDATE:20260301T050000Z\nRDATE:20260302T050000Z\nEXRULE:FREQ=WEEKLY;BYDAY=SU")
+        assert form.is_valid(), form.errors
