@@ -335,7 +335,8 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
 
         for slug, type_, procedure in test_qs:
 
-            if self.is_in_progress_blank(slug, type_, validated_data['tests'].get(slug)):
+            provided_val = post_data.get('tests', {}).get(slug, {}).get("value")
+            if self.is_in_progress_blank(slug, type_, validated_data['tests'].get(slug), provided_val):
                 self.set_blank(validated_data['tests'][slug])
                 continue
 
@@ -344,7 +345,6 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
                 continue
 
             skipped = validated_data['tests'][slug].get("skipped")
-            provided_val = post_data.get('tests', {}).get(slug, {}).get("value")
             validated_val = validated_data['tests'][slug].get("value")
             if not skipped and type_ not in auto_types and not self.type_okay(type_, validated_val):
                 wrong_types.append(slug)
@@ -423,14 +423,20 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
                 blanks.add(slug)
         return blanks
 
-    def is_in_progress_blank(self, slug, type_, test_data):
+    def is_in_progress_blank(self, slug, type_, test_data, provided_val=None):
         """Is this test blank, and allowed to be because the test list is In Progress?"""
         if not self.in_progress or test_data is None or test_data.get("skipped"):
             return False
         if slug in self.blank_slugs:
             return True
-        # a composite test whose inputs are still blank has no value yet
-        return type_ in models.COMPOSITE_TYPES and test_data.get("value") in (None, "")
+        # A composite test whose inputs are still blank has no value yet. If
+        # the request sent it a value anyway, it is not blank: let the usual
+        # "calculated automatically" check refuse it rather than drop it.
+        return (
+            type_ in models.COMPOSITE_TYPES and
+            test_data.get("value") in (None, "") and
+            provided_val in (None, "")
+        )
 
     def set_blank(self, test_data):
         """Store a test as blank, the way the web form does for an In Progress test"""

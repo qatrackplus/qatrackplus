@@ -925,6 +925,21 @@ class TestTestListInstanceAPI(APITestCase):
         assert tic.value is None
         assert not tic.skipped
 
+    def test_in_progress_composite_value_still_refused(self):
+        """
+        A value sent for a composite test is refused whether or not the
+        test list is In Progress, even when the composite can't be calculated
+        yet: it must not be quietly dropped.
+        """
+        utils.create_test_list_membership(self.test_list, self.tc)
+        self.data['in_progress'] = True
+        self.data['tests'].pop("test1")
+        self.data['tests']['testc'] = {'value': 5}
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "calculated automatically" in response.json()['non_field_errors'][0]
+        assert not models.TestListInstance.objects.exists()
+
     def test_in_progress_blank_upload(self):
         upload = utils.create_test(name="file_upload", test_type=models.UPLOAD)
         upload.calculation_procedure = "import json; result=json.load(FILE)"
