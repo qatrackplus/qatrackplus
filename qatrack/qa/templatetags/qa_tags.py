@@ -107,20 +107,26 @@ def tolerance_for_reference(tol, ref):
     )
 
 
+def history_date_range(history):
+    """Return the (start, end) dates for the chart link next to a test's history.
+
+    The range runs to the end of today, or later if any of the history is in
+    the future, and covers at least a year. ``history`` holds only the results
+    *before* the one being performed, viewed or reviewed, so ending the range
+    at the newest item in it left the current result off the chart (#658).
+    """
+    one_year = timezone.timedelta(days=365)
+    completed = [tli.work_completed for tli, __ in history if tli.work_completed]
+    end_date = end_of_day(max([timezone.now()] + completed))
+    start_date = start_of_day(min([end_date - one_year] + completed))
+    return start_date, end_date
+
+
 @register.simple_tag
 def history_display(history, unit, test_list, test, frequency=None):
     template = get_template("qa/history.html")
 
-    # Set start / end dates of 1 year, or the span of the history elements, whichever is larger
-    one_year = timezone.timedelta(days=365)
-    end_date = end_of_day(timezone.now())
-    start_date = start_of_day(end_date - one_year)
-    if history:
-        start_date = history[-1][0].work_completed
-        end_date = history[0][0].work_completed
-        hist_covers_less_than_1_year = end_date - start_date < one_year
-        if hist_covers_less_than_1_year:
-            start_date = end_date - one_year
+    start_date, end_date = history_date_range(history)
     date_range = "%s - %s" % (format_as_date(start_date), format_as_date(end_date))
 
     c = {

@@ -1,0 +1,1 @@
+* **QA**: The chart opened from the chart icon beside a test's history now includes the latest result. When reviewing or viewing a test list, the chart's date range used to stop at the previous result, so the one you were looking at was missing from the chart ([#658](https://github.com/qatrackplus/qatrackplus/issues/658)).
