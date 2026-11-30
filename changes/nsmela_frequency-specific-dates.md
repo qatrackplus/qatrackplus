@@ -1,1 +1,0 @@
-* **Admin**: A Frequency can be made of specific dates only, with no repeating rule. Saving one used to fail with "This frequency has exclusion rules only" even though nothing was excluded. Its due dates follow the dates you enter, and it is ordered among the other frequencies by the average gap between those dates ([#654](https://github.com/qatrackplus/qatrackplus/issues/654)).

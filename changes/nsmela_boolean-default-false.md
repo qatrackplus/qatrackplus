@@ -1,1 +1,0 @@
-* **QA**: A Boolean test whose default initial value is `False` now opens with "No" selected. It used to show "Yes", so a test list submitted without noticing recorded the wrong answer. A Boolean test is also left unanswered, rather than shown as "Yes", if its default is anything other than True, False, 1 or 0 ([#680](https://github.com/qatrackplus/qatrackplus/issues/680)).
