@@ -1,0 +1,1 @@
+* **QA**: A composite test that fails for a reason unrelated to its inputs (a typo in the procedure, a missing import, a division by zero and so on) now shows its error while some of its inputs are still blank. Errors caused only by a blank input are still hidden until it is filled in, as before ([#570](https://github.com/qatrackplus/qatrackplus/issues/570)).
