@@ -1098,3 +1098,46 @@ class TestUnitTestInfoAdmin(TestCase):
         # Second change should have the values from after the first change as old values
         self.assertEqual(changes[1].reference.value, self.r_2.value)
         self.assertEqual(changes[1].tolerance, self.tol_2)
+
+
+class TestFrequencyForm(TestCase):
+    """A Frequency may be made of specific dates only (#654)"""
+
+    def form(self, recurrences):
+        return qa_admin.FrequencyForm(data={
+            'name': 'Specific dates',
+            'slug': 'specific-dates',
+            'recurrences': recurrences,
+            'window_end': 1,
+        })
+
+    def test_dates_only_saves(self):
+        form = self.form("RDATE:20260301T050000Z\nRDATE:20260601T040000Z\nRDATE:20260901T040000Z")
+        assert form.is_valid(), form.errors
+        frequency = form.save()
+        # 92 days from 1 March to 1 June, and 92 more to 1 September
+        frequency.refresh_from_db()
+        assert frequency.nominal_interval == 92
+
+    def test_dates_with_exclusion_saves(self):
+        form = self.form("RDATE:20260301T050000Z\nRDATE:20260601T040000Z\nEXDATE:20260401T040000Z")
+        assert form.is_valid(), form.errors
+
+    def test_rule_saves(self):
+        form = self.form("RRULE:FREQ=WEEKLY")
+        assert form.is_valid(), form.errors
+
+    def test_exclusions_only_fails(self):
+        form = self.form("EXDATE:20260401T040000Z")
+        assert not form.is_valid()
+        assert "exclusion rules only" in str(form.errors['recurrences'])
+
+    def test_every_date_excluded_fails(self):
+        form = self.form("RDATE:20260401T040000Z\nEXDATE:20260401T040000Z")
+        assert not form.is_valid()
+        assert "exclusion rules only" in str(form.errors['recurrences'])
+
+    def test_no_occurrences_fails(self):
+        form = self.form("")
+        assert not form.is_valid()
+        assert 'recurrences' in form.errors

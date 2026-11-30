@@ -64,6 +64,14 @@ Lets look at a couple of examples to demonstrate this system:
    forward 28 days to to Dec 12th.  This is analogous to the offset system used
    in versions prior to v3.1.0.
 
+A frequency doesn't need a repeating rule at all: you can build one from a list
+of specific dates instead, for QC that follows a calendar of its own. Each time
+the test list is performed, its due date moves to the next date on the list.
+Once the test list has been performed after the last date, there is no next
+date, so it no longer has a due date and won't be shown as due or overdue.
+Remember to add more dates before you run out. A frequency made only of
+exclusions, with no rules or dates to exclude them from, can't be saved.
+
 
 Due Dates in the User Interface
 -------------------------------

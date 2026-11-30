@@ -99,8 +99,26 @@ def should_update_schedule(date, due_date, frequency):
     return start is None or start <= date
 
 
+def specific_dates(recurrence):
+    """The specific dates (RDATEs) of a recurrence that are not excluded, in order"""
+    excluded = set(recurrence.exdates)
+    return sorted(d for d in recurrence.rdates if d not in excluded)
+
+
 def calc_nominal_interval(recurrence):
     """Calculate avg number of days between tests for ordering purposes"""
+
+    dates = specific_dates(recurrence)
+    if not recurrence.rrules and len(dates) > 1:
+        # Made of specific dates only (#654). The general calculation below
+        # only looks at 2012-2017, so dates outside that range would give the
+        # length of the range instead; use the mean gap between the dates.
+        # Count calendar days, so a change to daylight saving time does not
+        # make a 92 day gap 91.96 days.
+        days = [timezone.localtime(d).date() for d in dates]
+        deltas = [(d2 - d1).days for d1, d2 in zip(days, days[1:])]
+        return sum(deltas) / len(deltas)
+
     tz = timezone.get_current_timezone()
     occurrences = recurrence.occurrences(
         dtstart=timezone.datetime(2012, 1, 1).replace(tzinfo=tz),
