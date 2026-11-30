@@ -386,6 +386,11 @@ A few things to note:
     }
 
 * You don't need to submit data for `sum_of_two` since it is a composite test and calculated automatically.
+* When `in_progress` is `True` you may leave tests out, or send them with a
+  blank value (`None` or `""`), just as you can leave them empty when saving In
+  Progress in the browser. They are saved as blank, not skipped, and you fill
+  them in later by editing the test list instance. Once `in_progress` is
+  `False`, every test needs a value or `'skipped': True` again.
 * The `url` key contains the hyperlink where you can view the completed TestListInstance online.
 
 Performing A Test List Cycle

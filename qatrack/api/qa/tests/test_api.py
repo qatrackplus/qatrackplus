@@ -873,6 +873,138 @@ class TestTestListInstanceAPI(APITestCase):
         self.client.patch(resp.data['url'], new_data)
         assert not models.TestListInstance.objects.all().first().in_progress
 
+    # In Progress with blank tests (#661). The web form saves an In Progress
+    # test list with blank tests as blank (not skipped) values, and so should
+    # the API. Completing it later must still need every value.
+
+    def test_in_progress_missing_test(self):
+        self.data['in_progress'] = True
+        self.data['tests'].pop("test1")
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        assert models.TestListInstance.objects.get().in_progress
+        ti = models.TestInstance.objects.get(unit_test_info__test=self.t1)
+        assert ti.value is None
+        assert not ti.skipped
+        assert ti.pass_fail == models.NOT_DONE
+
+    def test_in_progress_blank_values(self):
+        utils.create_test_list_membership(self.test_list, self.tdate, order=10)
+        utils.create_test_list_membership(self.test_list, self.tdatetime, order=11)
+        self.data['in_progress'] = True
+        self.data['tests']['test1'] = {'value': None, 'comment': "to do"}
+        self.data['tests']['test3'] = {'value': ""}
+        self.data['tests']['test4'] = {'value': None}
+        self.data['tests']['test5'] = {'value': ""}
+        self.data['tests']['testdate'] = {'value': ""}
+        self.data['tests']['testdatetime'] = {'value': None}
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+
+        t1 = models.TestInstance.objects.get(unit_test_info__test=self.t1)
+        assert t1.value is None and not t1.skipped and t1.comment == "to do"
+        for t in (self.t3, self.t5):
+            ti = models.TestInstance.objects.get(unit_test_info__test=t)
+            assert ti.string_value == "" and not ti.skipped
+        t4 = models.TestInstance.objects.get(unit_test_info__test=self.t4)
+        assert t4.value is None and not t4.skipped
+        tdate = models.TestInstance.objects.get(unit_test_info__test=self.tdate)
+        assert tdate.date_value is None and not tdate.skipped
+        tdatetime = models.TestInstance.objects.get(unit_test_info__test=self.tdatetime)
+        assert tdatetime.datetime_value is None and not tdatetime.skipped
+        # the values that were provided are still saved
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t2).value == 2
+
+    def test_in_progress_composite_with_blank_dependency(self):
+        utils.create_test_list_membership(self.test_list, self.tc)
+        self.data['in_progress'] = True
+        self.data['tests'].pop("test1")
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        tic = models.TestInstance.objects.get(unit_test_info__test=self.tc)
+        assert tic.value is None
+        assert not tic.skipped
+
+    def test_in_progress_blank_upload(self):
+        upload = utils.create_test(name="file_upload", test_type=models.UPLOAD)
+        upload.calculation_procedure = "import json; result=json.load(FILE)"
+        upload.save()
+        utils.create_test_list_membership(self.test_list, upload)
+        self.data['in_progress'] = True
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        tiu = models.TestInstance.objects.get(unit_test_info__test=upload)
+        assert tiu.attachment_set.count() == 0
+        assert not tiu.skipped
+
+        # completing it without the file is refused, not a server error
+        edit_resp = self.client.patch(response.data['url'], {'in_progress': False})
+        assert edit_resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert models.TestListInstance.objects.get().in_progress
+
+    def test_in_progress_still_checks_provided_values(self):
+        """A value that is provided must still be the right type"""
+        self.data['in_progress'] = True
+        self.data['tests']['test1'] = {'value': "not a number"}
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Wrong value type" in response.json()['non_field_errors'][0]
+
+    def test_not_in_progress_missing_test_still_fails(self):
+        self.data['tests'].pop("test1")
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Missing data for tests: test1" in response.json()['non_field_errors'][0]
+
+    def test_not_in_progress_blank_value_still_fails(self):
+        self.data['tests']['test1'] = {'value': None}
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Wrong value type (number/string) for tests: test1" in response.json()['non_field_errors'][0]
+
+    def test_complete_in_progress_requires_blank_values(self):
+        self.data['in_progress'] = True
+        self.data['tests'].pop("test1")
+        resp = self.client.post(self.create_url, self.data)
+        assert resp.status_code == status.HTTP_201_CREATED, resp.content
+
+        edit_resp = self.client.patch(resp.data['url'], {'in_progress': False})
+        assert edit_resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert models.TestListInstance.objects.get().in_progress
+
+        edit_resp = self.client.patch(resp.data['url'], {'in_progress': False, 'tests': {'test1': {'value': 7}}})
+        assert edit_resp.status_code == status.HTTP_200_OK, edit_resp.content
+        assert not models.TestListInstance.objects.get().in_progress
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t1).value == 7
+
+    def test_complete_in_progress_blank_boolean_is_not_no(self):
+        """
+        A Boolean left blank while In Progress must not turn into "No" when
+        the test list is completed without it. (The API's type check has never
+        required a value for a Boolean, so completing it is allowed, but the
+        test stays blank rather than gaining an answer nobody gave.)
+        """
+        self.data['in_progress'] = True
+        self.data['tests'].pop("test4")
+        resp = self.client.post(self.create_url, self.data)
+        assert resp.status_code == status.HTTP_201_CREATED, resp.content
+
+        self.client.patch(resp.data['url'], {'in_progress': False})
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t4).value is None
+
+    def test_edit_in_progress_keeps_blanks(self):
+        self.data['in_progress'] = True
+        self.data['tests'].pop("test1")
+        self.data['tests'].pop("test4")
+        resp = self.client.post(self.create_url, self.data)
+        assert resp.status_code == status.HTTP_201_CREATED, resp.content
+
+        edit_resp = self.client.patch(resp.data['url'], {'in_progress': True, 'tests': {'test2': {'value': 9}}})
+        assert edit_resp.status_code == status.HTTP_200_OK, edit_resp.content
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t2).value == 9
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t1).value is None
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t4).value is None
+
     def test_complete_unscheduled(self):
         self.data['include_for_scheduling'] = True
         resp = self.client.post(self.create_url, self.data)
