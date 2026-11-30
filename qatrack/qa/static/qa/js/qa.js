@@ -474,11 +474,20 @@ require(['jquery', 'lodash', 'moment', 'dropzone', 'autosize', 'cheekycheck', 'i
             self.value = value;
 
             if (tt === QAUtils.BOOLEAN){
-                if (_.isNull(value)){
-                    self.inputs.prop("checked",false);
+                // inputs[0] is "No" (0) and inputs[1] is "Yes" (1). Accept
+                // true/false as well as 1/0, and select nothing for any other
+                // value rather than defaulting to "Yes": a default of False
+                // used to arrive as `false` and show "Yes" (#680).
+                if (value === 0 || value === false){
+                    self.value = 0;
+                }else if (value === 1 || value === true){
+                    self.value = 1;
                 }else{
-                    self.inputs[0].checked = value === 0;
-                    self.inputs[1].checked = !self.inputs[0].checked;
+                    self.value = null;
+                }
+                self.inputs.prop("checked", false);
+                if (self.value !== null){
+                    self.inputs[self.value].checked = true;
                 }
             }else if (
                 tt === QAUtils.STRING ||
