@@ -397,6 +397,12 @@ test list cycle you want to perform (e.g. if you want to perform day 1, you
 would use `'day': 0`, and if you want to perform day 2, you would use `'day':
 1`).
 
+Composite tests see the day the way people do, though: `META["cycle_day"]` is
+1-based, exactly as it is when the test list is performed in the browser. A
+request with `'day': 0` gives composite tests `META["cycle_day"] == 1`. (Before
+QATrack+ 4.1, composite tests performed through the API were given the 0-based
+value instead.)
+
 Example data to perform day 2 of a test list cycle would look something like:
 
 .. code-block:: python

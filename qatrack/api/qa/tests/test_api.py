@@ -1146,3 +1146,35 @@ class TestPerformTestListCycleAPI(APITestCase):
         self.day1_data['day'] = -1
         response = self.client.post(self.create_url, self.day1_data)
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def _add_cycle_day_composite(self, test_list, name):
+        tc = utils.create_test(name=name, test_type=models.COMPOSITE)
+        tc.calculation_procedure = 'result = META["cycle_day"]'
+        tc.save()
+        utils.create_test_list_membership(test_list, tc)
+        return tc
+
+    def test_composite_cycle_day_is_one_based(self):
+        """
+        META["cycle_day"] must match what the browser gives a composite test,
+        which is 1-based (#808). The API's own 'day' key stays 0-based.
+        """
+        tc1 = self._add_cycle_day_composite(self.test_list1, "cycleday1")
+        tc2 = self._add_cycle_day_composite(self.test_list2, "cycleday2")
+
+        response = self.client.post(self.create_url, self.day1_data)
+        assert response.status_code == status.HTTP_201_CREATED
+        assert models.TestInstance.objects.get(unit_test_info__test=tc1).value == 1
+
+        response = self.client.post(self.create_url, self.day2_data)
+        assert response.status_code == status.HTTP_201_CREATED
+        assert models.TestInstance.objects.get(unit_test_info__test=tc2).value == 2
+
+    def test_composite_cycle_day_is_one_based_on_edit(self):
+        """Editing a cycle's test list instance recalculates with the same 1-based day (#808)"""
+        tc2 = self._add_cycle_day_composite(self.test_list2, "cycleday2")
+        response = self.client.post(self.create_url, self.day2_data)
+        assert response.status_code == status.HTTP_201_CREATED
+        edit_resp = self.client.patch(response.data['url'], {'tests': {'test2': {'value': 5}}})
+        assert edit_resp.status_code == status.HTTP_200_OK
+        assert models.TestInstance.objects.get(unit_test_info__test=tc2).value == 2

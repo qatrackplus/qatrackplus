@@ -521,7 +521,10 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
             'meta': {
                 'test_list_name': self.tl.name,
                 'unit_number': self.utc.unit.number,
-                'cycle_day': self.day,
+                # self.day is the 0-based day the API takes and stores, but
+                # composite tests see a 1-based day in the browser (and the
+                # docs say so), so give them the same value here (#808).
+                'cycle_day': self.day + 1,
                 'work_completed': validated_data['work_completed'],
                 'work_started': validated_data['work_started'],
                 'username': self.context['request'].user.username,
