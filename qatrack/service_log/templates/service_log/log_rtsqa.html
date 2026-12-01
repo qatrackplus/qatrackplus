@@ -47,6 +47,10 @@
                 {% endif %}
               </div>
             {% endfor %}
+          {% elif extra_info_unreadable %}
+            <div class="dash-change title row">
+              <div class="col-xs-4">{% trans "Details unavailable" %}</div>
+            </div>
           {% else %}
             <div class="dash-change title row">
               <div class="col-xs-4">{% trans "All Deleted" %}</div>
