@@ -1,5 +1,6 @@
 import datetime
 
+from django.contrib.auth.models import Permission
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -83,6 +84,31 @@ class TestWeekDayCount:
             'saturday': 1,
             'sunday': 1,
         }
+
+
+class TestUnitAvailableTimeMenuLink(TestCase):
+    """The sidebar's Unit Available Times link follows the view's own permission (issue #674)."""
+
+    def setUp(self):
+        self.link = 'href="%s"' % reverse('unit_available_time')
+
+    def _home_page_for(self, is_staff, with_perm):
+        user = utils.create_user(is_staff=is_staff, is_superuser=False, uname='user', pwd='pwd')
+        if with_perm:
+            user.user_permissions.add(Permission.objects.get(codename='change_unitavailabletime'))
+        self.client.login(username='user', password='pwd')
+        return self.client.get(reverse('home')).content.decode()
+
+    def test_shown_to_a_user_with_the_permission(self):
+        """Someone given *Can change unit available time*, but not staff, can find the page."""
+        assert self.link in self._home_page_for(is_staff=False, with_perm=True)
+
+    def test_hidden_from_staff_without_the_permission(self):
+        """Staff alone can't open the page, so the link would only lead to a permission error."""
+        assert self.link not in self._home_page_for(is_staff=True, with_perm=False)
+
+    def test_hidden_from_a_user_with_neither(self):
+        assert self.link not in self._home_page_for(is_staff=False, with_perm=False)
 
 
 class TestUnitAvailableTime(TestCase):
