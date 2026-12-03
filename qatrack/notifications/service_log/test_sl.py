@@ -1,6 +1,6 @@
 from django.contrib.admin.sites import AdminSite
 from django.contrib.auth.models import Group, User
-from django.core import mail
+from django.core import mail, serializers
 from django.test import TestCase
 from django_q.models import Schedule
 
@@ -70,6 +70,21 @@ class TestServiceLogEmails(TestCase):
         )
         assert len(mail.outbox) == 0
 
+    def test_fixture_save_of_existing_log_sends_nothing(self):
+        """A raw save sends nothing even when the event exists (a guard on a missing event alone would send)."""
+        se = sl_utils.create_service_event()
+        log = models.ServiceLog.objects.create(
+            user=self.user,
+            log_type=models.NEW_SERVICE_EVENT,
+            service_event=se,
+        )
+        assert len(mail.outbox) == 1
+        mail.outbox = []
+        # the same raw save that loaddata performs, with the service event present
+        for obj in serializers.deserialize('json', serializers.serialize('json', [log])):
+            obj.save()
+        assert len(mail.outbox) == 0
+
 
 class TestServiceLogAdmin(TestCase):
 
@@ -106,30 +121,11 @@ class TestServiceLogAdmin(TestCase):
 
 
 class TestServiceLogNoticeIsSkippedForFixtures(TestCase):
-    """
-    `loaddata` saves with raw=True, and raw saves still fire post_save. Without a
-    guard, `on_serviceevent_saved` reached through `service_log.service_event` -
-    a database lookup - and then tried to send email, once per ServiceLog row in
-    the fixture.
-
-    It made `loaddata service_log` impossible against a real database: the lookup
-    raised `ServiceEvent.DoesNotExist` and the load aborted with a message naming
-    neither the handler nor notifications. `qatrack.service_log.signals` has
-    guarded its own receiver with `loaded_from_fixture` since it was written; this
-    one was missed.
-    """
+    """`loaddata` (raw=True) of a log whose service event isn't loaded yet: no lookup, no email."""
 
     def test_a_raw_save_sends_nothing(self):
-        """A fixture save must send nothing.
-
-        The complement - that an ordinary save still *does* send - is
-        `TestServiceLogEmails.test_created`, which creates a ServiceLog
-        normally and asserts the message lands in the outbox. That is the
-        observable half, and it is why there is no test here asserting the
-        guard's own source text: such a test passes even if an unconditional
-        return is added above the guard, and fails on a refactor that changes
-        nothing.
-        """
+        """A fixture save of a log whose event is missing sends nothing; `TestServiceLogEmails.test_created` is the
+        ordinary save that still does."""
         from django.db.models.signals import post_save
 
         from qatrack.notifications.service_log.handlers import on_serviceevent_saved
@@ -153,5 +149,5 @@ class TestServiceLogNoticeIsSkippedForFixtures(TestCase):
             handlers.send_email_to_users = original
 
         assert sent == [], "a raw (fixture) save sent a notification"
-        assert post_save.receivers, "sanity: the receiver is still registered"
+        assert post_save.has_listeners(ServiceLog), "sanity: the receiver is still registered"
 
