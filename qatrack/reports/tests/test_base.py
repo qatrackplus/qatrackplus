@@ -1,6 +1,7 @@
 import datetime
 import io
 import json
+import re
 from unittest import mock
 
 from django.contrib.admin.sites import AdminSite
@@ -399,6 +400,14 @@ class TestScheduleReport(TestCase):
         resp = self.client.post(self.url, {})
         assert resp.status_code == 403
 
+    def test_a_missing_or_stale_report_id_is_an_error_not_a_server_error(self):
+        """No id, an empty id (the cleared form, before it kept its report) and an unknown id each answered 500."""
+        for data in ({}, {'schedule-report': ''}, {'schedule-report': 10000}):
+            resp = self.client.post(self.url, data)
+            assert resp.status_code == 200, data
+            assert resp.json()['error'], data
+        assert not models.ReportSchedule.objects.exists()
+
     def test_not_editable(self):
         user = User.objects.create_user("reg_user", "a@b.com", "password")
         sr = models.SavedReport.objects.create(
@@ -456,21 +465,38 @@ class TestDeleteSchedule(TestCase):
         assert payload['message'] == "Schedule cleared"
 
     def test_no_report_in_post(self):
-        """A post with no schedule-report must not be a server error.
-
-        A stale page or a second submit can post without `schedule-report`;
-        `get(pk=None)` then raised SavedReport.DoesNotExist, which was not
-        caught. See the comment in `delete_schedule`.
-        """
+        """A post with no schedule-report (`get(pk=None)` raised SavedReport.DoesNotExist) is not a server error."""
         resp = self.client.post(self.url, {})
         assert resp.status_code == 200
         assert resp.json()['message'] == "Schedule cleared"
+        assert models.ReportSchedule.objects.filter(report=self.sr).exists()
 
     def test_unknown_report_in_post(self):
         """Same for a schedule-report naming a report that does not exist."""
         resp = self.client.post(self.url, {'schedule-report': self.sr.id + 10000})
         assert resp.status_code == 200
         assert resp.json()['message'] == "Schedule cleared"
+        assert models.ReportSchedule.objects.filter(report=self.sr).exists()
+
+    def test_the_cleared_form_keeps_its_report(self):
+        """The form sent back after a clear still names the report, so Set Schedule next posts a real id."""
+        form = self.client.post(self.url, {'schedule-report': self.sr.id}).json()['form']
+        assert re.search(r'name="schedule-report"[^>]*value="%d"' % self.sr.id, form)
+
+    def test_set_schedule_straight_after_clear(self):
+        """Clear, then Set with the form the clear sent back: it answered 500, as the cleared form had no report."""
+        form = self.client.post(self.url, {'schedule-report': self.sr.id}).json()['form']
+        report_id = re.search(r'name="schedule-report"[^>]*value="(\d*)"', form).group(1)
+        data = {
+            'schedule-report': report_id,
+            'schedule-schedule': "RRULE:FREQ=WEEKLY;BYDAY=MO",
+            'schedule-time': '00:00:00',
+            'schedule-emails': 'b@c.com',
+        }
+        resp = self.client.post(reverse("reports-schedule"), data)
+        assert resp.status_code == 200
+        assert not resp.json()['error']
+        assert models.ReportSchedule.objects.filter(report=self.sr).exists()
 
     def test_no_perms(self):
         user = User.objects.create_user("reg_user", "a@b.com", "password")

@@ -263,7 +263,13 @@ def schedule_report(request):
     if not request.user.has_perm("reports.can_run_reports"):
         return HttpResponseForbidden()
 
-    report = models.SavedReport.objects.get(pk=request.POST.get("schedule-report"))
+    try:
+        report = models.SavedReport.objects.get(pk=request.POST.get("schedule-report"))
+    except (ValueError, models.SavedReport.DoesNotExist):
+        # A missing or stale report id: an error rather than a server error.
+        resp = {'error': True, 'message': _("This report no longer exists.")}
+        resp['form'] = get_template("_form_horizontal.html").render({'form': ReportScheduleForm()})
+        return JsonResponse(resp)
     if request.user != report.created_by:
         return HttpResponseForbidden()
 
@@ -292,6 +298,7 @@ def schedule_report(request):
 @require_POST
 def delete_schedule(request):
 
+    report = None
     try:
         report = models.SavedReport.objects.get(pk=request.POST.get("schedule-report"))
 
@@ -301,26 +308,12 @@ def delete_schedule(request):
         report.schedule.delete()
 
     except (ValueError, models.SavedReport.DoesNotExist, models.ReportSchedule.DoesNotExist):
-        # SavedReport.DoesNotExist covers a post with no `schedule-report` at
-        # all, which `get(pk=None)` raises. This is defensive handling of a
-        # missing or stale report id, not of a race a user can reach: the
-        # schedule dialog inserts its form *before* it is shown
-        # (`reports.js`, `setupScheduleForm(data.form)` then
-        # `$scheduleModal.modal("show")`), so the footer button is never
-        # available while the form is empty.
-        #
-        # The malformed post that exposed the 500 came from the test suite:
-        # `live.py`'s `click` helper falls back to
-        # `execute_script("arguments[0].click();")` when an ordinary click
-        # raises, which clicks the button whether or not a user could. It is
-        # still worth handling - a stale page, or a second submit after the
-        # schedule has gone, arrives the same way - and it is treated like the
-        # other two cases: there is no schedule to clear, and the response
-        # already says the schedule is cleared.
+        # A missing or stale report id, or no schedule: nothing to clear (`get(pk=None)` raises DoesNotExist).
         pass
 
     resp = {'error': False, 'message': _("Schedule cleared")}
-    form = ReportScheduleForm()
+    # The form keeps its report, so Set Schedule straight after Clear posts a real id.
+    form = ReportScheduleForm(initial={'report': report} if report else None)
     template = get_template("_form_horizontal.html")
     resp['form'] = template.render({'form': form})
     return JsonResponse(resp)
