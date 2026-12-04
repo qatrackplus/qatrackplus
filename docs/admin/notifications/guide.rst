@@ -594,3 +594,73 @@ and then click `Yes, I'm Sure`:
     :alt: Notification delete confirmation button
 
     Notification delete confirmation button
+
+
+.. _notifications_scheduled_delivery:
+
+How Scheduled Emails Are Sent
+=============================
+
+Scheduled notices, :ref:`scheduled reports <reports-scheduling>` and QC
+Completed follow-up notices are sent by QATrack+'s background tasks (the Django
+Q cluster), not by the web server. When the task queue backs up - several
+large PDF reports due at once, say - Django Q can hand the same email to a
+second worker while the first is still waiting to send it, or still sending it.
+
+So that the email still goes out only once, each copy first claims it for its
+due time, in a small table added by the migration
+``qatrack_core.0003_scheduleddelivery``:
+
+* A copy that finds the email already sent does nothing.
+
+* A copy that finds another copy sending it right now fails on purpose, so that
+  it stays in the queue and is handed out again once Django Q's ``retry`` time
+  has passed. These show up in the task log as failed tasks saying a report or
+  notice *is being sent by another worker*. That is this check at work, not a
+  problem.
+
+* A send that fails is not recorded as sent. With ``EMAIL_FAIL_SILENTLY``
+  turned off, the task fails and Django Q tries it again. With it on (the
+  default), the failure is logged and the email is not tried again, as before.
+
+Two Django Q settings in ``Q_CLUSTER`` must keep their defaults for the second
+point to work: ``ack_failures`` off and ``max_attempts`` 0. If you have changed
+either, Django Q drops the waiting copy from the queue instead. The email is
+still not sent twice, but it can be lost if the copy sending it is stopped
+before it finishes.
+
+QC Completed follow-up notices that were already queued before the upgrade are
+sent as they always were, without this check. A follow-up queued again because
+its test list instance was edited is a new email, and is sent again, as before.
+
+How long a claim lasts
+----------------------
+
+A worker that is killed while it is sending - the server restarts, it runs out
+of memory, or on Windows Django Q stops it for running past its ``timeout`` -
+never releases its claim. QATrack+ treats such a claim as abandoned once Django
+Q's ``timeout`` plus one minute has passed, and a later copy of the task can
+then send the email.
+
+On Linux and macOS, a send that runs past ``timeout`` is interrupted rather
+than killed. QATrack+ releases its claim and treats it as a failed send (see
+above), so with ``EMAIL_FAIL_SILENTLY`` on it is not tried again, as before. A
+scheduled report that runs past ``timeout`` while its PDF is still being made
+is tried again later.
+
+QATrack+ ships with ``timeout`` set to 300 seconds. If you have turned it off
+(``None`` or a negative number), nothing stops a send that has stalled, so a
+claim lasts an hour, or Django Q's ``retry`` time if that is longer. An email
+whose worker was killed then goes out about that much later, rather than not at
+all. A send that stalls for longer than that and then finishes can still be
+emailed twice.
+
+Keeping the table tidy
+----------------------
+
+The table looks after itself, but not on a timer: old rows are cleared out each
+time a new row is added. A row is removed once its email was sent more than 30
+days ago. A row whose email was never sent is removed once the row itself is
+more than 30 days old, unless a copy still holds a claim on it. So you may see
+rows a little older than 30 days on a quiet site, and a site that stops sending
+scheduled emails keeps the rows it already has. They are small and do no harm.
