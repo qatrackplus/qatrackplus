@@ -386,6 +386,11 @@ A few things to note:
     }
 
 * You don't need to submit data for `sum_of_two` since it is a composite test and calculated automatically.
+* When `in_progress` is `True` you may leave tests out, or send them with a
+  blank value (`None` or `""`), just as you can leave them empty when saving In
+  Progress in the browser. They are saved as blank, not skipped, and you fill
+  them in later by editing the test list instance. Once `in_progress` is
+  `False`, every test needs a value or `'skipped': True` again.
 * The `url` key contains the hyperlink where you can view the completed TestListInstance online.
 
 Performing A Test List Cycle
@@ -396,6 +401,12 @@ upload data.  The `day` key is a 0-indexed integer indicating which day of the
 test list cycle you want to perform (e.g. if you want to perform day 1, you
 would use `'day': 0`, and if you want to perform day 2, you would use `'day':
 1`).
+
+Composite tests see the day the way people do, though: `META["cycle_day"]` is
+1-based, exactly as it is when the test list is performed in the browser. A
+request with `'day': 0` gives composite tests `META["cycle_day"] == 1`. (Before
+QATrack+ 4.1, composite tests performed through the API were given the 0-based
+value instead.)
 
 Example data to perform day 2 of a test list cycle would look something like:
 
