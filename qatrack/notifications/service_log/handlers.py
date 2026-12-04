@@ -6,6 +6,7 @@ from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.utils import timezone
 
+from qatrack.qa.signals import loaded_from_fixture
 from qatrack.qatrack_core.email import send_email_to_users
 from qatrack.service_log import models
 
@@ -14,6 +15,11 @@ logger = logging.getLogger('qatrack')
 
 @receiver(post_save, sender=models.ServiceLog)
 def on_serviceevent_saved(sender, instance, created, **kwargs):
+
+    if loaded_from_fixture(kwargs):
+        # loaddata's raw saves still fire post_save; a fixture's logs are history, not news, and its events may not
+        # be loaded yet.
+        return
 
     service_log = instance
     recipients = get_notification_recipients(service_log.service_event, service_log.log_type)
