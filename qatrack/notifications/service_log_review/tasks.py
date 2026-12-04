@@ -66,32 +66,31 @@ def send_serviceeventreview_notice(notice_id, task_name=""):
 
     claim = ScheduledDelivery.claim(notice, task_name)
     if claim is None:
-        logger.info("ServiceEventReviewNotice %s (%s) was already sent" % (
-            notice_id, task_name,
-        ))
         return
 
-    sent = False
     try:
-        sent = send_email_to_users(
-            recipients,
-            "service_log_review/email.html",
-            context={'notice': notice},
-            subject_template="service_log_review/subject.txt",
-            text_template="service_log_review/email.txt",
-        )
-        logger.info("Sent ServiceEventReviewNotice %s at %s" % (notice_id, timezone.now()))
-        try:
-            Schedule.objects.get(name=task_name).delete()
-        except:  # noqa: E722  # pragma: nocover
-            logger.exception("Unable to delete Schedule.name = %s after successful send" % task_name)
-    except:  # noqa: E722  # pragma: nocover
-        logger.exception("Error sending email for ServiceEventReviewNotice %s at %s." % (notice_id, timezone.now()))
+        with claim:
+            try:
+                claim.sent = send_email_to_users(
+                    recipients,
+                    "service_log_review/email.html",
+                    context={'notice': notice},
+                    subject_template="service_log_review/subject.txt",
+                    text_template="service_log_review/email.txt",
+                )
+                logger.info("Sent ServiceEventReviewNotice %s at %s" % (notice_id, timezone.now()))
+                try:
+                    Schedule.objects.get(name=task_name).delete()
+                except:  # noqa: E722  # pragma: nocover
+                    logger.exception("Unable to delete Schedule.name = %s after successful send" % task_name)
+            except:  # noqa: E722  # pragma: nocover
+                logger.exception(
+                    "Error sending email for ServiceEventReviewNotice %s at %s." % (notice_id, timezone.now())
+                )
 
-        fail_silently = getattr(settings, "EMAIL_FAIL_SILENTLY", True)
-        if not fail_silently:
-            raise
+                fail_silently = getattr(settings, "EMAIL_FAIL_SILENTLY", True)
+                if not fail_silently:
+                    raise
     finally:
-        claim.finish(sent)
         notice.last_sent = timezone.now()
         notice.save()

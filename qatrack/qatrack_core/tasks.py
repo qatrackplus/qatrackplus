@@ -141,9 +141,10 @@ def run_periodic_scheduler(model, log_name, handler, time_field="time", recurren
                 if occurrences:
                     send_time = dt.replace(tzinfo=tz)
                     try:
-                        # Its own transaction (a savepoint when one is already open, as in the tests),
-                        # so a write the database refuses is rolled back and can't leave the rest of
-                        # the loop running in a broken transaction.
+                        # django-q2 refuses a duplicate name before writing anything, so in a worker
+                        # (autocommit) this changes nothing. It matters only inside an outer
+                        # transaction, as in the tests, where a write the database refused would
+                        # otherwise leave the rest of the loop running in a broken transaction.
                         with transaction.atomic():
                             handler(instance, send_time)
                     except IntegrityError as err:

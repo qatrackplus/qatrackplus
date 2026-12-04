@@ -8,8 +8,8 @@ the names have to be unique for every distinct send.
 They used to be built from the primary key and the send time alone. A QC
 Scheduling notice and a QC Review notice that both had primary key 1 and were
 both due at 08:00 therefore asked for the same name, and the second one was
-never sent. Because that error escaped the scheduling loop, every other notice
-of that type due in the same 15 minutes was skipped along with it.
+never sent. Because that error escaped the scheduling loop, every notice of that
+type still waiting to be queued in the same 15 minutes was skipped along with it.
 """
 
 import ast
@@ -88,7 +88,9 @@ class TestNoticeScheduleNames(TestCase):
             scheduler(model(pk=1), self.send_time)
 
         for sch in Schedule.objects.all():
-            # django-q stores kwargs as the repr of a dict
+            # django-q stores args and kwargs as reprs. send_* gets the name as its second positional
+            # argument; the task_name kwarg is popped by django-q2 as the queued task's own label.
+            assert ast.literal_eval(sch.args) == (1, sch.name)
             assert ast.literal_eval(sch.kwargs) == {'task_name': sch.name}
 
     def test_longest_name_fits_the_schedule_name_field(self):

@@ -1,12 +1,8 @@
-import logging
-
 from django.conf import settings
 
 from qatrack.qa.models import TestListInstance
 from qatrack.qatrack_core.email import send_email_to_users
 from qatrack.qatrack_core.models import ScheduledDelivery
-
-logger = logging.getLogger('django-q2')
 
 
 def follow_up_delivery_name(test_list_instance, notice, follow_up):
@@ -48,11 +44,7 @@ def send_follow_up_email(test_list_instance_id=None, notification_id=None, deliv
 
     claim = ScheduledDelivery.claim(sub, delivery_name, occurrence=delivery_name)
     if claim is None:
-        logger.info("Follow up %s was already sent" % delivery_name)
         return
 
-    sent = False
-    try:
-        sent = send_email_to_users(recipients, template, context, subject_template=subject_template)
-    finally:
-        claim.finish(sent)
+    with claim:
+        claim.sent = send_email_to_users(recipients, template, context, subject_template=subject_template)

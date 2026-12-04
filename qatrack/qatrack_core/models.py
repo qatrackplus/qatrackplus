@@ -1,7 +1,11 @@
+import logging
+
 from django.conf import settings
 from django.db import models
 from django.db.models import Q
 from django.utils import timezone
+
+logger = logging.getLogger('django-q2')
 
 # How long a delivery record is kept: after it was sent, or, for one never
 # sent, after it was created. Records only need to outlive any copy of their
@@ -22,24 +26,15 @@ NO_TIMEOUT_CLAIM_SECONDS = 60 * 60
 def claim_lifetime():
     """How long a claim on a delivery holds before another copy may take it over.
 
-    A copy that claims a delivery and is then stopped by django-q's `timeout`
-    never gets the chance to release its claim. Shortly after `timeout` has
-    passed the claiming copy is no longer running, so once `timeout` plus a
-    margin (CLAIM_MARGIN_SECONDS) has passed its claim can be treated as
-    abandoned.
-
-    Without a timeout there is no such guarantee: nothing stops a slow send,
-    and there is no cheap way to tell whether the copy holding the claim is
-    still running. The claim then has to choose between two risks. Too short,
-    and a send that is merely slow is taken over and the email goes twice. Too
-    long, and an email whose sender crashed waits that long before another copy
-    sends it. A claim then holds for an hour, or for the broker's `retry` lease
-    if that is longer: far longer than any send should take, and a delay rather
-    than a lost email if the sender did crash.
-
-    django-q2 treats a timeout of None or a negative number as no timeout at
-    all, so only a positive timeout is used. (A timeout of 0 is set aside too;
-    the longer fallback is the safe choice either way.)
+    A copy that is killed while it holds a claim never releases it: django-q2's
+    guard stopping a timed-out worker on Windows (which has no SIGALRM), the
+    server running out of memory, or a restart. (On Linux and macOS django-q's
+    `timeout` raises TimeoutException in the task instead, and the sender's
+    `finally` releases the claim.) With `timeout` on, no copy is still sending
+    once `timeout` plus CLAIM_MARGIN_SECONDS has passed, so an older claim is
+    abandoned. With it off nothing stops a slow send, so the claim holds for an
+    hour, or the broker's `retry` lease if longer: a crashed send is delayed
+    rather than a slow one sent twice. Only a positive `timeout` counts as on.
     """
     q_cluster = getattr(settings, 'Q_CLUSTER', {})
     timeout = q_cluster.get('timeout')
@@ -68,22 +63,19 @@ def occurrence_from_task_name(task_name):
 
 
 class DeliveryInProgress(Exception):
-    """Another copy of this task is sending the email right now.
+    """Another copy of this task holds the claim and is sending the email now.
 
-    Raised rather than returning normally because django-q2 acknowledges a task
-    that returns, which deletes it from the queue. Both copies of a redelivered
-    task share one queue entry, so if this copy acknowledged it and the copy
-    holding the claim were then stopped before it sent, nothing would be left to
-    retry and the email would never go. A task that raises is left in the queue
-    (QATrack+ doesn't set `ack_failures`), and is handed out again once the
-    broker's `retry` lease runs out. By then the claim has been either finished
-    or abandoned.
+    Raised rather than returned because django-q2 acknowledges (deletes) a task
+    that returns, and both copies share one queue entry: if the copy holding the
+    claim were then killed before sending, nothing would be left to retry. A
+    task that raises stays in the queue and is handed out again after the
+    broker's `retry` lease. This relies on `ack_failures` off and `max_attempts`
+    0, the defaults.
 
-    django-q2's `max_attempts` counts each of these as a failed attempt, so it
-    has to stay at its default of 0 (no limit). A positive value would take the
-    task off the queue after that many, with the same effect as `ack_failures`:
-    the email is still never sent twice, but it is lost if the copy sending it
-    is stopped first.
+    It only helps when the copy holding the claim is killed. One stopped by
+    django-q's `timeout` on Linux or macOS logs the timeout and, with
+    EMAIL_FAIL_SILENTLY on, returns normally, so the shared entry is
+    acknowledged and nothing retries the email.
     """
 
 
@@ -99,7 +91,7 @@ class ScheduledDelivery(models.Model):
 
     # The model the email belongs to (e.g. reports.reportschedule) and its pk.
     kind = models.CharField(max_length=100)
-    object_id = models.PositiveIntegerField()
+    object_id = models.PositiveBigIntegerField()
     # The due time, taken from the end of the scheduled task's name (see
     # occurrence_from_task_name). Paired with kind and object_id it identifies
     # one occurrence.
@@ -131,9 +123,15 @@ class ScheduledDelivery(models.Model):
         whose instance can have more than one email due at the same time
         (a QC Completed follow-up, one per test list instance).
 
-        Returns a `DeliveryClaim` if this copy should send, or None if the
-        email has already been sent. Raises `DeliveryInProgress` if another
-        copy is sending it right now.
+        Returns a `DeliveryClaim` if this copy should send, or None (and logs
+        it) if the email has already been sent. Raises `DeliveryInProgress` if
+        another copy is sending it right now. Senders use it like this:
+
+            claim = ScheduledDelivery.claim(notice, task_name)
+            if claim is None:
+                return
+            with claim:
+                claim.sent = send_email_to_users(...)
         """
 
         if not task_name:
@@ -164,6 +162,7 @@ class ScheduledDelivery(models.Model):
             return DeliveryClaim(delivery.pk, now)
 
         if cls.objects.filter(pk=delivery.pk, sent_at__isnull=False).exists():
+            logger.info("%s %s (%s) was already sent" % (instance._meta.object_name, instance.pk, task_name))
             return None
 
         raise DeliveryInProgress(
@@ -191,11 +190,23 @@ class ScheduledDelivery(models.Model):
 
 
 class DeliveryClaim:
-    """The claim a copy of a task holds on a `ScheduledDelivery` while it sends."""
+    """The claim a copy of a task holds on a `ScheduledDelivery` while it sends.
+
+    Send inside `with claim:` and set `claim.sent` to whether the email went.
+    Leaving the block finishes the claim, even if the send raised: the delivery
+    is marked sent, or released so a later copy can send it.
+    """
 
     def __init__(self, delivery_id, claimed_at):
         self.delivery_id = delivery_id
         self.claimed_at = claimed_at
+        self.sent = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.finish(self.sent)
 
     def finish(self, sent):
         """Mark the delivery sent, or release the claim so a retry can send it."""

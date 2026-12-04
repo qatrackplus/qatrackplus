@@ -1,6 +1,8 @@
 """Tests for the claim that stops a scheduled email being sent twice (issue #919)."""
 
 import queue
+import threading
+import unittest
 import uuid
 from multiprocessing import Value
 from unittest import mock
@@ -9,7 +11,8 @@ import pytest
 from django.contrib.auth.models import Group, Permission, User
 from django.contrib.contenttypes.models import ContentType
 from django.core import mail
-from django.test import TestCase
+from django.db import connection
+from django.test import TestCase, TransactionTestCase
 from django.test.utils import override_settings
 from django.utils import timezone
 from django_q import monitor as q_monitor
@@ -55,6 +58,28 @@ class TestScheduledDeliveryClaim(TestCase):
     def test_failed_send_releases_claim(self):
         ScheduledDelivery.claim(self.unit, OCCURRENCE).finish(sent=False)
         assert ScheduledDelivery.claim(self.unit, OCCURRENCE) is not None
+
+    def test_sending_in_a_with_block_marks_it_sent(self):
+        with ScheduledDelivery.claim(self.unit, OCCURRENCE) as claim:
+            claim.sent = True
+        assert ScheduledDelivery.claim(self.unit, OCCURRENCE) is None
+
+    def test_a_with_block_that_does_not_send_releases_the_claim(self):
+        with ScheduledDelivery.claim(self.unit, OCCURRENCE):
+            pass
+        assert ScheduledDelivery.claim(self.unit, OCCURRENCE) is not None
+
+    def test_a_with_block_that_raises_releases_the_claim_and_raises(self):
+        with pytest.raises(RuntimeError):
+            with ScheduledDelivery.claim(self.unit, OCCURRENCE):
+                raise RuntimeError
+        assert ScheduledDelivery.claim(self.unit, OCCURRENCE) is not None
+
+    def test_already_sent_is_logged(self):
+        ScheduledDelivery.claim(self.unit, OCCURRENCE).finish(sent=True)
+        with self.assertLogs('django-q2', level='INFO') as logs:
+            assert ScheduledDelivery.claim(self.unit, OCCURRENCE) is None
+        assert "Unit %d (%s) was already sent" % (self.unit.pk, OCCURRENCE) in logs.output[0]
 
     def test_old_and_new_task_names_claim_the_same_occurrence(self):
         """A send queued under the old task name and one queued under the new name, for the same due time"""
@@ -159,6 +184,86 @@ class TestScheduledDeliveryClaim(TestCase):
         """The table is internal bookkeeping, so it adds nothing to the permission pickers in the admin"""
         content_type = ContentType.objects.get_for_model(ScheduledDelivery)
         assert not Permission.objects.filter(content_type=content_type).exists()
+
+
+def before_first_claim_update(callback):
+    """An execute wrapper that calls `callback` once, just before the first
+    UPDATE of a ScheduledDelivery row on this connection."""
+
+    done = []
+
+    def wrapper(execute, sql, params, many, context):
+        if not done and sql.lstrip().upper().startswith('UPDATE') and 'scheduleddelivery' in sql.lower():
+            done.append(True)
+            callback()
+        return execute(sql, params, many, context)
+
+    return wrapper
+
+
+class TestClaimIsOneStatement(TestCase):
+    """claim() must decide and take the claim in one conditional UPDATE.
+
+    Another copy can claim the row between any read and the write that follows
+    it. Here that copy's claim lands just before this copy's UPDATE runs; a
+    read-then-save claim would overwrite it and send a second email.
+    """
+
+    def test_a_claim_taken_just_before_ours_runs_is_not_overwritten(self):
+        unit = utils.create_unit()
+        ScheduledDelivery.claim(unit, OCCURRENCE).finish(sent=False)
+
+        def other_copy_claims():
+            ScheduledDelivery.objects.update(claimed_at=timezone.now())
+
+        with connection.execute_wrapper(before_first_claim_update(other_copy_claims)):
+            with pytest.raises(DeliveryInProgress):
+                ScheduledDelivery.claim(unit, OCCURRENCE)
+
+
+@unittest.skipIf(connection.vendor == 'sqlite', "SQLite locks the whole database to write; TestClaimIsOneStatement covers it there")
+class TestConcurrentClaim(TransactionTestCase):
+    """Two copies claim at the same moment, each on its own connection: one wins.
+
+    The barrier holds each copy just before its first UPDATE, so both have done
+    all their reads before either writes; that is when a claim that is not one
+    statement lets both through.
+    """
+
+    def test_two_copies_claiming_at_once_send_once(self):
+        unit = utils.create_unit()
+        ScheduledDelivery.claim(unit, OCCURRENCE).finish(sent=False)
+
+        barrier = threading.Barrier(2)
+        results, errors = [], []
+
+        def wait_for_the_other_copy():
+            try:
+                barrier.wait(timeout=10)
+            except threading.BrokenBarrierError:
+                pass  # e.g. a claim that locks on read; let it finish
+
+        def copy():
+            try:
+                with connection.execute_wrapper(before_first_claim_update(wait_for_the_other_copy)):
+                    try:
+                        results.append(ScheduledDelivery.claim(unit, OCCURRENCE))
+                    except DeliveryInProgress:
+                        results.append(None)
+            except Exception as e:
+                errors.append(e)  # asserted on below, where the test can see it
+            finally:
+                connection.close()
+
+        threads = [threading.Thread(target=copy) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30)
+
+        assert errors == []
+        assert len(results) == 2
+        assert len([r for r in results if r is not None]) == 1
 
 
 class TestOccurrenceFromTaskName:

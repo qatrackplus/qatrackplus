@@ -1,13 +1,6 @@
-"""Add the table that stops a scheduled email being sent twice (issue #919).
+"""Add ScheduledDelivery, which stops a scheduled email being sent twice (#919).
 
-django-q can hand the same scheduled task out a second time while the first
-copy is still waiting in the queue or running. Each scheduled report and
-notice now claims a row here, keyed by its schedule and due time, before it
-sends, and only the copy that wins the claim sends the email.
-
-This creates one new, empty table and changes nothing else. Old rows are
-removed as new ones are created: 30 days after their email was sent, or 30
-days after they were created if it never was (see ScheduledDelivery.prune).
+One new, empty table; nothing else changes. See ScheduledDelivery for how it is used.
 """
 from django.db import migrations, models
 
@@ -32,7 +25,7 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("kind", models.CharField(max_length=100)),
-                ("object_id", models.PositiveIntegerField()),
+                ("object_id", models.PositiveBigIntegerField()),
                 ("occurrence", models.CharField(max_length=255)),
                 ("created", models.DateTimeField(auto_now_add=True)),
                 ("claimed_at", models.DateTimeField(blank=True, null=True)),

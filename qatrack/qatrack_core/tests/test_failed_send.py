@@ -2,8 +2,8 @@
 
 QC Scheduling notices and reports have this test beside their other tests
 (test_qcs.py and the report tests), and the QC Completed follow-up has its own
-in test_qcc.py. The four notice senders here repeat the same few lines around
-the send, so one test is run against each of them.
+in test_qcc.py. The four notice senders here each send inside `with claim:`
+in the same way, so one test is run against each of them.
 """
 
 from smtplib import SMTPException
