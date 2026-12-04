@@ -309,6 +309,36 @@ class TestServiceTimesReport(TestCase):
         context = rep.get_context()
         rep.to_table(context)
 
+    def test_custom_date_range(self):
+        """A custom range from the date picker builds the report (issue #850).
+
+        A named range like "Last 365 Days" stays a string after cleaning, but a
+        custom one becomes a (start, end) pair. The report used to hand that pair
+        to ``relative_dates``, which only understands names, so it crashed.
+        """
+        unit = utils.create_unit()
+        usa = sl_utils.create_unit_service_area(unit=unit)
+        inside = sl_utils.create_service_event(
+            unit_service_area=usa,
+            service_time=timezone.timedelta(hours=2),
+        )
+        inside.datetime_service = timezone.now().replace(year=2025, month=3, day=15, hour=12)
+        inside.save()
+        outside = sl_utils.create_service_event(
+            unit_service_area=usa,
+            service_time=timezone.timedelta(hours=5),
+        )
+        outside.datetime_service = timezone.now().replace(year=2025, month=6, day=15, hour=12)
+        outside.save()
+
+        rep = sl.ServiceTimesReport(report_opts={'datetime_service': '01 Mar 2025 - 31 Mar 2025'})
+        assert rep.filter_set.form.is_valid(), rep.filter_set.form.errors
+        context = rep.get_context()
+
+        rows = [row for _site, site_rows in context['sites_data'] for row in site_rows]
+        assert [r['n_service_events'] for r in rows if r['unit'] == unit.name] == [1]
+        assert [r['service_time'] for r in rows if r['unit'] == unit.name] == ['02:00']
+
 
 class TestDueDateReport(TestCase):
 
