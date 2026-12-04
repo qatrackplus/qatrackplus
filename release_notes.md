@@ -2,7 +2,14 @@
 
 Release notes are located at http://docs.qatrackplus.com/en/latest/release_notes.html
 
+**Don't edit this file in a pull request.** Add a file to [`changes/`](changes/README.md)
+instead; each release moves those notes in here, and CI refuses a pull request
+that adds notes here any other way.
+
 ## 4.1.0
+
+* **Docker**: Signing in works on a site published on a port other than 80 or 443 (for example `"8080:80"` in `compose.yaml`, as the Docker installation guide describes). nginx dropped the port from the address it passed to QATrack+, so every sign-in and form on such a site was refused with *CSRF verification failed* unless `CSRF_TRUSTED_ORIGINS` listed the address with its port. nginx now passes the address on as the browser sent it. A `CSRF_TRUSTED_ORIGINS` you set to work around this does no harm and can stay. With HTTPS on a port other than 443, give people the full `https://` address: nginx's redirect from plain HTTP cannot know the port you published ([#915](https://github.com/qatrackplus/qatrackplus/issues/915)).
+* **Docker**: The installation guide now describes what a browser really shows if you open the site before it has started (it cannot connect; the *502 Bad Gateway* page belongs to later restarts), and both Docker upgrade guides show how to hand back the root-owned files that 4.0.0 and 4.0.1 left in the QATrack+ folder, without touching the backups or the HTTPS key ([#915](https://github.com/qatrackplus/qatrackplus/issues/915)).
 
 * **Time zones**: QATrack+ now ships the IANA **2026f** time zone rules, so sites in jurisdictions that changed their clock behaviour during 2026 show the right times. Four Canadian jurisdictions stopped observing daylight saving: **British Columbia** (permanent UTC−07), **Alberta** (permanent UTC−06), the **Northwest Territories** (permanent UTC−06) and **Manitoba** (permanent UTC−05 from 31 October 2026). The rules QATrack+ previously bundled (IANA 2026b) knew only about British Columbia, so a site in the other three could show times an hour out — on dates after each jurisdiction's change, which for Manitoba means from 1 November 2026 ([#926](https://github.com/qatrackplus/qatrackplus/pull/926)).
 
@@ -19,6 +26,8 @@ Release notes are located at http://docs.qatrackplus.com/en/latest/release_notes
   **A `pip install` picks the new rules up by itself for this release**, because `tzdata` now carries a minimum version and an older copy no longer satisfies it. That is specific to this release: a later IANA change that does not move the floor would leave an existing `tzdata` in place, and `pip install --upgrade tzdata` is then the way to force it. Installations that follow the documented `uv` steps get the rules from the lockfile either way.
 
   **Restart QATrack+ after any of this.** Python caches time zone data for the life of a process, so a web server or Django Q cluster that started before the update keeps the rules it loaded. On Windows restart the `QATrack+ Web Service` and the `QATrack+ Django Q Cluster` task; on Linux restart the supervisor programs; on Docker, `docker compose up -d` after the build recreates both services. Leaving the Django Q cluster running is the easiest one to miss, and it is the process that sends scheduled notices and reports.
+
+* **Service log**: Deleting a service event now checks the *Can delete Service Event* permission when the delete is submitted. The Delete button and link were already shown only to users with that permission, but the view never checked it, so anyone signed in could delete a service event with a hand-made request. Nothing changes for users who delete from the page. A delete submitted without a valid reason now returns to the dashboard with a warning that names the event, instead of a server error.
 
 ## 4.0.2
 

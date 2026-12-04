@@ -1272,7 +1272,13 @@ class TestPerformQA(TestCase):
         self.unit_test_list.refresh_from_db()
         expected_due_date = self.unit_test_list.due_date
 
-        data['work_started'] = (timezone.now() - timezone.timedelta(days=1)).strftime("%Y-%m-%d %H:%M")
+        # The form parses this string as local wall-clock time, so format a local time
+        # rather than a UTC one, and pin the clock to midday. A DST transition leaves one
+        # local hour ambiguous and another nonexistent, and neither can be interpreted:
+        # on 2026-11-01 this read "2026-11-01 01:37", the hour America/Toronto repeated
+        # when EDT ended, and the field errored with the view answering 200, not 302.
+        yesterday = timezone.localtime(timezone.now()) - timezone.timedelta(days=1)
+        data['work_started'] = yesterday.replace(hour=12, minute=0).strftime("%Y-%m-%d %H:%M")
         data['include_for_scheduling'] = False
         self.set_form_data(data)
 
@@ -1809,6 +1815,48 @@ class TestEditTestListInstance(TestCase):
         self.assertEqual(302, response.status_code)
         self.assertEqual(88, models.TestInstance.objects.get(pk=self.ti.pk).value)
 
+    def test_editing_does_not_clear_the_due_date(self):
+        """#650: the due date was lost when an in-progress list was completed.
+
+        Reported by bobred on 2023-07-05 against 3.1.0, who also found the cause,
+        and confirmed by them as still broken in 4.0.0 on 2026-10-02.
+
+        `BaseTestListInstanceForm.Meta` excluded only `day`, and a ModelForm that
+        excludes one field includes every other - so `due_date` was a form field.
+        No perform or edit template renders it, so it posted empty and the form
+        wrote None over a date the user could not see and had not touched.
+
+        Creating was spared by accident: `PerformQA.form_valid` reassigns
+        `self.object.due_date` from the collection after the form has saved,
+        repairing the blank it just wrote. Nothing does that on the edit path,
+        which is why the symptom was "completing an in-progress list".
+
+        Both views are covered because `ContinueTestListInstance` is
+        `EditTestListInstance` with a different permission, and the continue view
+        is the one the report describes.
+        """
+        due = timezone.now() + timezone.timedelta(days=7)
+
+        for view_name in ("edit_tli", "continue_tli"):
+            with self.subTest(view=view_name):
+                models.TestListInstance.objects.filter(pk=self.tli.pk).update(
+                    due_date=due, in_progress=True
+                )
+                before = models.TestListInstance.objects.get(pk=self.tli.pk).due_date
+                assert before is not None, "the fixture did not set a due date"
+
+                url = reverse(view_name, kwargs={"pk": self.tli.pk})
+                response = self.client.post(url, data=self.base_data)
+                assert response.status_code == 302, (
+                    "%s answered %s, so the form was rejected and this test proves "
+                    "nothing about the due date" % (view_name, response.status_code)
+                )
+
+                after = models.TestListInstance.objects.get(pk=self.tli.pk).due_date
+                assert after == before, (
+                    "%s changed the due date from %s to %s" % (view_name, before, after)
+                )
+
     def test_edit_and_flag(self):
 
         assert not self.tli.flagged
@@ -1949,6 +1997,56 @@ class TestEditTestListInstance(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertIsNone(ti.value)
         self.assertNotIn(ti.comment, ("", None))
+
+
+class TestDeleteTestListInstanceView(TestCase):
+    """TestListInstanceDelete's own clean-up runs on POST; until it moved to form_valid it never did."""
+
+    def setUp(self):
+        self.user = User.objects.create_superuser("deleter", "d@example.com", "password")
+        self.client.force_login(self.user)
+
+    def test_deleting_an_instance_logs_the_return_to_service_change(self):
+        from qatrack.service_log import models as sl_models
+        from qatrack.service_log.tests import utils as sl_utils
+
+        rtsqa = sl_utils.create_return_to_service_qa(add_test_list_instance=True)
+        tli = rtsqa.test_list_instance
+
+        resp = self.client.post(reverse("delete_test_list_instance", kwargs={"pk": tli.pk}))
+
+        assert resp.status_code == 302
+        assert not models.TestListInstance.objects.filter(pk=tli.pk).exists()
+        logs = sl_models.ServiceLog.objects.filter(service_event=rtsqa.service_event, log_type=sl_models.CHANGED_RTSQA)
+        expected = [{"state": "tli_incomplete", "details": rtsqa.unit_test_collection.name}]
+        assert [log.extra_info for log in logs] == [expected]
+
+    def test_an_event_referring_to_the_instance_twice_is_logged_once(self):
+        from qatrack.service_log import models as sl_models
+        from qatrack.service_log.tests import utils as sl_utils
+
+        first = sl_utils.create_return_to_service_qa(add_test_list_instance=True)
+        sl_utils.create_return_to_service_qa(service_event=first.service_event, add_test_list_instance=first.test_list_instance)
+
+        self.client.post(reverse("delete_test_list_instance", kwargs={"pk": first.test_list_instance.pk}))
+
+        logs = sl_models.ServiceLog.objects.filter(service_event=first.service_event, log_type=sl_models.CHANGED_RTSQA)
+        assert logs.count() == 1
+
+    def test_a_failed_log_entry_leaves_the_instance_in_place(self):
+        from unittest import mock
+
+        from qatrack.service_log import models as sl_models
+        from qatrack.service_log.tests import utils as sl_utils
+
+        rtsqa = sl_utils.create_return_to_service_qa(add_test_list_instance=True)
+        tli = rtsqa.test_list_instance
+        url = reverse("delete_test_list_instance", kwargs={"pk": tli.pk})
+        with mock.patch.object(sl_models.ServiceLog.objects, "log_rtsqa_changes", side_effect=RuntimeError("log failed")):
+            with self.assertRaises(RuntimeError):
+                self.client.post(url)
+
+        assert models.TestListInstance.objects.filter(pk=tli.pk).exists()
 
 
 class TestReviewTestListInstance(TestCase):
