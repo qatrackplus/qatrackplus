@@ -995,6 +995,23 @@ class TestReportTasks(TestCase):
         tasks.send_report(self.schedule.pk, task_name)
         assert len(mail.outbox) == 1
 
+    @override_settings(EMAIL_FAIL_SILENTLY=False)
+    def test_send_report_stays_sent_if_interrupted_after_sending(self):
+        """An error after the email went out, such as django-q's timeout, must not let a retry send it again"""
+        task_name = "Send ReportSchedule %d 2026-11-19T08:00:00-05:00" % self.schedule.pk
+
+        def interrupt_after_send(msg, *args, **kwargs):
+            if msg.startswith("Sent ReportSchedule"):
+                raise RuntimeError("interrupted after sending")
+
+        with mock.patch.object(tasks.logger, "info", side_effect=interrupt_after_send):
+            with self.assertRaises(RuntimeError):
+                tasks.send_report(self.schedule.pk, task_name)
+        assert len(mail.outbox) == 1
+
+        tasks.send_report(self.schedule.pk, task_name)
+        assert len(mail.outbox) == 1
+
     def test_send_report_non_existent(self):
         tasks.send_report(self.schedule.pk + 1)
         self.schedule.refresh_from_db()

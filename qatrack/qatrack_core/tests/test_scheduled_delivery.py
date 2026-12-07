@@ -1,6 +1,7 @@
 """Tests for the claim that stops a scheduled email being sent twice (issue #919)."""
 
 import queue
+import re
 import threading
 import unittest
 import uuid
@@ -186,6 +187,10 @@ class TestScheduledDeliveryClaim(TestCase):
         assert not Permission.objects.filter(content_type=content_type).exists()
 
 
+# mssql-django sends every UPDATE as "SET NOCOUNT OFF; UPDATE ...".
+UPDATE_STATEMENT = re.compile(r'\s*(SET\s+NOCOUNT\s+OFF\s*;\s*)?UPDATE\s', re.IGNORECASE)
+
+
 def before_first_claim_update(callback):
     """An execute wrapper that calls `callback` once, just before the first
     UPDATE of a ScheduledDelivery row on this connection."""
@@ -193,7 +198,7 @@ def before_first_claim_update(callback):
     done = []
 
     def wrapper(execute, sql, params, many, context):
-        if not done and sql.lstrip().upper().startswith('UPDATE') and 'scheduleddelivery' in sql.lower():
+        if not done and UPDATE_STATEMENT.match(sql) and 'scheduleddelivery' in sql.lower():
             done.append(True)
             callback()
         return execute(sql, params, many, context)
@@ -235,9 +240,10 @@ class TestConcurrentClaim(TransactionTestCase):
         ScheduledDelivery.claim(unit, OCCURRENCE).finish(sent=False)
 
         barrier = threading.Barrier(2)
-        results, errors = [], []
+        results, errors, reached = [], [], []
 
         def wait_for_the_other_copy():
+            reached.append(True)
             try:
                 barrier.wait(timeout=10)
             except threading.BrokenBarrierError:
@@ -262,6 +268,7 @@ class TestConcurrentClaim(TransactionTestCase):
             t.join(timeout=30)
 
         assert errors == []
+        assert len(reached) == 2, "a copy's claim UPDATE was never seen, so the barrier did nothing"
         assert len(results) == 2
         assert len([r for r in results if r is not None]) == 1
 

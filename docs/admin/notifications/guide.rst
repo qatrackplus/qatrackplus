@@ -644,9 +644,9 @@ then send the email.
 
 On Linux and macOS, a send that runs past ``timeout`` is interrupted rather
 than killed. QATrack+ releases its claim and treats it as a failed send (see
-above), so with ``EMAIL_FAIL_SILENTLY`` on it is not tried again, as before. A
-scheduled report that runs past ``timeout`` while its PDF is still being made
-is tried again later.
+above), so with ``EMAIL_FAIL_SILENTLY`` on it is not tried again, as before.
+Two are tried again later: a scheduled report that runs past ``timeout`` while
+its PDF is still being made, and a QC Completed follow-up notice.
 
 QATrack+ ships with ``timeout`` set to 300 seconds. If you have turned it off
 (``None`` or a negative number), nothing stops a send that has stalled, so a

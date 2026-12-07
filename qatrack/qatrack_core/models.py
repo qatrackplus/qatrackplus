@@ -29,8 +29,8 @@ def claim_lifetime():
     A copy that is killed while it holds a claim never releases it: django-q2's
     guard stopping a timed-out worker on Windows (which has no SIGALRM), the
     server running out of memory, or a restart. (On Linux and macOS django-q's
-    `timeout` raises TimeoutException in the task instead, and the sender's
-    `finally` releases the claim.) With `timeout` on, no copy is still sending
+    `timeout` raises TimeoutException in the task instead, and leaving the
+    `with claim:` block releases the claim.) With `timeout` on, no copy is still sending
     once `timeout` plus CLAIM_MARGIN_SECONDS has passed, so an older claim is
     abandoned. With it off nothing stops a slow send, so the claim holds for an
     hour, or the broker's `retry` lease if longer: a crashed send is delayed
@@ -72,10 +72,10 @@ class DeliveryInProgress(Exception):
     broker's `retry` lease. This relies on `ack_failures` off and `max_attempts`
     0, the defaults.
 
-    It only helps when the copy holding the claim is killed. One stopped by
-    django-q's `timeout` on Linux or macOS logs the timeout and, with
-    EMAIL_FAIL_SILENTLY on, returns normally, so the shared entry is
-    acknowledged and nothing retries the email.
+    It helps when the copy holding the claim is killed, or fails. A notice or
+    report send stopped by django-q's `timeout` on Linux or macOS logs the
+    timeout and, with EMAIL_FAIL_SILENTLY on, returns normally, so the shared
+    entry is acknowledged and nothing retries the email.
     """
 
 

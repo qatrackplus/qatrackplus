@@ -71,18 +71,19 @@ def send_report(schedule_id, task_name=""):
         with claim:
             fname, attach = s.report.render(user=s.created_by)
             rendered = True
-            claim.sent = _send_report_email(s, recipients, fname, attach, schedule_id, task_name)
+            _send_report_email(claim, s, recipients, fname, attach, schedule_id, task_name)
     finally:
         if rendered:
             s.last_sent = timezone.now()
             s.save()
 
 
-def _send_report_email(s, recipients, fname, attach, schedule_id, task_name):
+def _send_report_email(claim, s, recipients, fname, attach, schedule_id, task_name):
 
-    sent = False
     try:
-        sent = send_email_to_users(
+        # Set as soon as the email has gone, so an error after this (a timeout, say) can't release
+        # the claim and let a retry send it again.
+        claim.sent = send_email_to_users(
             recipients,
             "reports/email.html",
             context={
@@ -105,5 +106,3 @@ def _send_report_email(s, recipients, fname, attach, schedule_id, task_name):
         fail_silently = getattr(settings, "EMAIL_FAIL_SILENTLY", True)
         if not fail_silently:
             raise
-
-    return sent
