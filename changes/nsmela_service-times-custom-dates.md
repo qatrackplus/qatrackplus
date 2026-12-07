@@ -1,0 +1,1 @@
+* **Reports**: The *Service Times* report works with a custom date range. Picking your own start and end dates, rather than a named range like *Last 365 Days*, used to make the report fail with a server error. Thanks to [nl098](https://github.com/nl098) for tracking this down and sharing a fix ([#850](https://github.com/qatrackplus/qatrackplus/issues/850)).

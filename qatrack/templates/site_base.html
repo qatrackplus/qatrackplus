@@ -909,7 +909,7 @@
               </li>
             </ul>
 
-            {% if user.is_staff or perms.units.change_unitavailable_time %}
+            {% if user.is_staff or perms.units.change_unitavailabletime %}
               <h4 class="control-sidebar-heading">Admin Options</h4>
               <ul class="control-sidebar-menu">
                 {% if user.is_staff %}
@@ -920,14 +920,16 @@
                     </a>
                   </li>
                 {% endif %}
-                <li class="hover-parent">
-                  <a href="{% url 'unit_available_time' %}" class="margin-left-10 control-sidebar-subheading">
-                    <i class="fa fa-stack fa-fw">
-                      <i class="fa fa-cubes fa-stack-custom-main"></i>
-                    </i>
-                    {% trans "Unit Available Times" %}
-                  </a>
-                </li>
+                {% if perms.units.change_unitavailabletime %}
+                  <li class="hover-parent">
+                    <a href="{% url 'unit_available_time' %}" class="margin-left-10 control-sidebar-subheading">
+                      <i class="fa fa-stack fa-fw">
+                        <i class="fa fa-cubes fa-stack-custom-main"></i>
+                      </i>
+                      {% trans "Unit Available Times" %}
+                    </a>
+                  </li>
+                {% endif %}
 
                 {% if perms.auth.change_group %}
                   <li>
