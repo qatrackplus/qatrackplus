@@ -651,7 +651,7 @@ def is_non_finite_number(value):
     return not math.isfinite(value)
 
 
-def caused_by_blank_input(exc, incomplete, non_finite=False):
+def caused_by_blank_input(exc, incomplete, non_finite=False, no_result=False):
     """Return True if ``exc`` looks like the result of a blank input (#570).
 
     While someone is part-way through a test list, a composite test whose
@@ -669,13 +669,20 @@ def caused_by_blank_input(exc, incomplete, non_finite=False):
     * ``ValueError`` quoting an empty string: converting a blank string test,
       e.g. ``float('')``.
     * A non-finite result (``non_finite``): numpy turns ``None`` into ``nan``.
+    * No result at all (``no_result``): the procedure ran without an error but
+      never set ``result``, which is what a guard such as
+      ``if test1 is not None: result = ...`` does while ``test1`` is blank.
+    * ``KeyError`` whose missing key is the blank value itself (``None`` or
+      ``""``): a lookup keyed on a blank input, e.g. ``factors[energy]``.
 
     Everything else (``SyntaxError``, a ``NameError`` for any other name,
-    ``ImportError``, ``ZeroDivisionError``, ``KeyError``, an explicit
-    ``raise``...) is not caused by a blank input, so it is shown.
+    ``ImportError``, ``ZeroDivisionError``, a ``KeyError`` for any other key,
+    an explicit ``raise``...) is not caused by a blank input, so it is shown.
     """
-    if non_finite:
+    if non_finite or no_result:
         return True
+    if isinstance(exc, KeyError):
+        return bool(exc.args) and (exc.args[0] is None or exc.args[0] == "")
     if isinstance(exc, NameError) and not isinstance(exc, UnboundLocalError):
         return getattr(exc, "name", None) in incomplete
     message = str(exc)
@@ -782,6 +789,8 @@ class CompositePerformer:
         self.resolve_dependency_order()
 
         results = {}
+        # composite slug -> the inputs that had no value when it failed
+        self.incomplete_inputs = {}
 
         for slug in self.cyclic_tests:
             results[slug] = {
@@ -794,10 +803,12 @@ class CompositePerformer:
             procedure = process_procedure(raw_procedure)
             tb_limit = 5
             non_finite = False
+            no_result = False
             try:
                 code = compile(procedure, "__QAT+COMP_%s" % slug, "exec")
                 exec(code, self.calculation_context)
                 key = "result" if "result" in self.calculation_context else slug
+                no_result = key not in self.calculation_context
                 result = self.calculation_context[key]
 
                 if is_non_finite_number(result):
@@ -854,9 +865,11 @@ class CompositePerformer:
                     if incomplete_simple or incomplete_composite:
                         incomplete.add(s)
 
+                self.incomplete_inputs[slug] = incomplete
+
                 # Inputs still blank: hide the error only if the blank input
                 # is what caused it, so a real mistake is still shown (#570).
-                if incomplete and caused_by_blank_input(exc, incomplete, non_finite):
+                if incomplete and caused_by_blank_input(exc, incomplete, non_finite, no_result):
                     results[slug]['error'] = None
             finally:
                 # clean up calculation context for next test

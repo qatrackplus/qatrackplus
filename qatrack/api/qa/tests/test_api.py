@@ -925,6 +925,61 @@ class TestTestListInstanceAPI(APITestCase):
         assert tic.value is None
         assert not tic.skipped
 
+    # procedures that fail on a blank input in ways the #570 rule shows as errors
+    FAILS_ON_BLANK = [
+        "assert test1 is not None, 'enter test1'\nresult = test1 + test2",
+        "result = test2 / (test1 or 0)",
+        "if test1 is None:\n    raise ValueError('test1 is required')\nresult = test1 + test2",
+    ]
+
+    def test_in_progress_composite_failing_on_blank_dependency(self):
+        """An In Progress save isn't refused because a composite can't cope with a blank input"""
+        utils.create_test_list_membership(self.test_list, self.tc)
+        self.data['in_progress'] = True
+        self.data['tests'].pop("test1")
+        for procedure in self.FAILS_ON_BLANK:
+            self.tc.calculation_procedure = procedure
+            self.tc.save()
+            response = self.client.post(self.create_url, self.data)
+            assert response.status_code == status.HTTP_201_CREATED, (procedure, response.content)
+            tic = models.TestInstance.objects.filter(unit_test_info__test=self.tc).latest("pk")
+            assert tic.value is None
+            assert not tic.skipped
+
+    def test_skipped_composite_failing_on_skipped_dependency(self):
+        """Skipping an input and the composite that needs it is accepted, as it always was"""
+        utils.create_test_list_membership(self.test_list, self.tc)
+        self.data['tests']['test1'] = {'skipped': True}
+        self.data['tests']['testc'] = {'skipped': True}
+        for procedure in self.FAILS_ON_BLANK:
+            self.tc.calculation_procedure = procedure
+            self.tc.save()
+            response = self.client.post(self.create_url, self.data)
+            assert response.status_code == status.HTTP_201_CREATED, (procedure, response.content)
+            tic = models.TestInstance.objects.filter(unit_test_info__test=self.tc).latest("pk")
+            assert tic.value is None
+            assert tic.skipped
+
+    def test_unskipped_composite_error_with_skipped_dependency_is_returned(self):
+        """A composite that isn't skipped gets its real error back, not a hint to skip it (#570)"""
+        utils.create_test_list_membership(self.test_list, self.tc)
+        self.tc.calculation_procedure = "result = test1 + tset2"
+        self.tc.save()
+        self.data['tests']['test1'] = {'skipped': True}
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "tset2" in response.json()['non_field_errors'][0]
+        assert not models.TestListInstance.objects.exists()
+
+    def test_composite_error_without_blank_dependency_still_refused_in_progress(self):
+        utils.create_test_list_membership(self.test_list, self.tc)
+        self.tc.calculation_procedure = "result = test1 + tset2"
+        self.tc.save()
+        self.data['in_progress'] = True
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "tset2" in response.json()['non_field_errors'][0]
+
     def test_in_progress_composite_value_still_refused(self):
         """
         A value sent for a composite test is refused whether or not the
@@ -995,17 +1050,51 @@ class TestTestListInstanceAPI(APITestCase):
     def test_complete_in_progress_blank_boolean_is_not_no(self):
         """
         A Boolean left blank while In Progress must not turn into "No" when
-        the test list is completed without it. (The API's type check has never
-        required a value for a Boolean, so completing it is allowed, but the
-        test stays blank rather than gaining an answer nobody gave.)
+        the test list is completed without it. Completing is refused until
+        the Boolean is answered or skipped, and the test stays blank rather
+        than gaining an answer nobody gave.
         """
         self.data['in_progress'] = True
         self.data['tests'].pop("test4")
         resp = self.client.post(self.create_url, self.data)
         assert resp.status_code == status.HTTP_201_CREATED, resp.content
 
-        self.client.patch(resp.data['url'], {'in_progress': False})
+        complete_resp = self.client.patch(resp.data['url'], {'in_progress': False})
+        assert complete_resp.status_code == status.HTTP_400_BAD_REQUEST, complete_resp.content
+        assert "test4" in str(complete_resp.data)
         assert models.TestInstance.objects.get(unit_test_info__test=self.t4).value is None
+        assert models.TestListInstance.objects.get().in_progress
+
+        complete_resp = self.client.patch(resp.data['url'], {'in_progress': False, 'tests': {'test4': {'value': True}}})
+        assert complete_resp.status_code == status.HTTP_200_OK, complete_resp.content
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t4).value == 1
+
+    def test_complete_in_progress_blank_boolean_with_reference(self):
+        """A blank Boolean with a reference used to crash the pass/fail calculation"""
+        uti = models.UnitTestInfo.objects.get(test=self.t4, unit=self.unit)
+        uti.reference = utils.create_reference(value=1, ref_type=models.BOOLEAN)
+        uti.save()
+        self.data['in_progress'] = True
+        self.data['tests'].pop("test4")
+        resp = self.client.post(self.create_url, self.data)
+        assert resp.status_code == status.HTTP_201_CREATED, resp.content
+
+        complete_resp = self.client.patch(resp.data['url'], {'in_progress': False})
+        assert complete_resp.status_code == status.HTTP_400_BAD_REQUEST, complete_resp.content
+        assert models.TestListInstance.objects.get().in_progress
+
+    def test_edit_in_progress_keeps_skipped(self):
+        """A skipped test the edit doesn't resend stays skipped, with its comment"""
+        self.data['in_progress'] = True
+        self.data['tests']['test1'] = {'skipped': True, 'comment': 'beam off'}
+        resp = self.client.post(self.create_url, self.data)
+        assert resp.status_code == status.HTTP_201_CREATED, resp.content
+
+        edit_resp = self.client.patch(resp.data['url'], {'tests': {'test2': {'value': 9}}})
+        assert edit_resp.status_code == status.HTTP_200_OK, edit_resp.content
+        ti = models.TestInstance.objects.get(unit_test_info__test=self.t1)
+        assert ti.skipped
+        assert ti.comment == 'beam off'
 
     def test_edit_in_progress_keeps_blanks(self):
         self.data['in_progress'] = True

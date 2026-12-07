@@ -282,7 +282,11 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
             test = ti.unit_test_info.test
             slug = test.slug
             if slug not in data['tests']:
-                if test.is_upload() and ti.get_value() is None:
+                if ti.skipped:
+                    # keep a skipped test skipped when the request doesn't
+                    # resend it, rather than quietly turning it into a blank
+                    data['tests'][slug] = {'value': None, 'comment': ti.comment, 'skipped': True}
+                elif test.is_upload() and ti.get_value() is None:
                     # nothing was uploaded yet (e.g. it was left blank while
                     # In Progress), so there is no file to send back
                     data['tests'][slug] = {'value': None, 'comment': ti.comment}
@@ -455,6 +459,13 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
                 return False
         elif type_ in models.NUMERICAL_TYPES and not isinstance(val, Number):
             return False
+        elif type_ == models.BOOLEAN and val is None and self.instance:
+            # Editing an existing instance: a Boolean that was left blank
+            # (e.g. while In Progress) has to be answered or skipped before
+            # the test list can be completed, as it does in the browser.
+            # Without this, a blank Boolean with a reference crashes the
+            # pass/fail calculation. New instances are checked as before.
+            return False
         return True
 
     def autovalue_ok(self, calculated, provided):
@@ -562,15 +573,25 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
                 comp_calc_data.pop('test_id', None)
 
             if has_composite:
-                results = CompositePerformer(user, comp_calc_data).calculate()
+                performer = CompositePerformer(user, comp_calc_data)
+                results = performer.calculate()
                 if not results['success']:  # pragma: no cover
                     raise serializers.ValidationError(', '.join(results.get("errors", [])))
 
                 for slug, test_data in results['results'].items():
-                    if test_data['error']:
+                    data = validated_data['tests'].get(slug, {})
+                    # A composite test whose inputs are blank has no value
+                    # yet. If the request skips it, or the test list is In
+                    # Progress, save it as the browser does, whatever its
+                    # procedure made of the blank. Which errors are worth
+                    # *showing* while inputs are blank (#570) must not decide
+                    # whether the request is saved.
+                    waiting_on_inputs = performer.incomplete_inputs.get(slug) and (
+                        data.get("skipped") or self.in_progress
+                    )
+                    if test_data['error'] and not waiting_on_inputs:
                         raise serializers.ValidationError("Error with %s test: %s" % (slug, test_data['error']))
 
-                    data = validated_data['tests'].get(slug, {})
                     data['comment'] = '\n'.join(c for c in [data.get("comment", ""), test_data.get("comment")] if c)
                     data['value'] = test_data['value']
                     validated_data['tests'][slug] = data

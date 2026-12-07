@@ -839,6 +839,20 @@ class TestComposite(TestCase):
         # testc never got a value, so testcc raises NameError for it
         assert results['testcc']['error'] is None
 
+    def test_guard_and_lookup_on_blank_dependency_are_hidden(self):
+        procedures = [
+            "if test1 is not None:\n    result = test1 + test2",  # never sets a result
+            "result = {1: 10, 2: 20}[test1] + test2",  # KeyError: None
+        ]
+        for procedure in procedures:
+            results = self._calculate_with_blank_test1(procedure)
+            assert results['testc']['error'] is None, procedure
+            assert results['testc']['value'] is None, procedure
+
+    def test_no_result_shown_when_no_dependency_is_blank(self):
+        results = self._calculate_with_blank_test1("if test1 is None:\n    result = 1", {"test1": 1})
+        assert "KeyError" in results['testc']['error']
+
     def test_unrelated_errors_shown_with_blank_dependency(self):
         procedures = {
             "result = test1 + tset2": "NameError",  # a typo
@@ -846,6 +860,9 @@ class TestComposite(TestCase):
             "result = (test1 or 0) + test2 / 0": "ZeroDivisionError",
             "result = test1 +* test2": "SyntaxError",
             "result = {'a': 1}['b'] + (test1 or 0)": "KeyError",
+            # a TypeError or ValueError that has nothing to do with the blank
+            "result = (test1 or 0) + 'a'": "TypeError",
+            "result = int('abc') + (test1 or 0)": "ValueError",
         }
         for procedure, error in procedures.items():
             results = self._calculate_with_blank_test1(procedure)

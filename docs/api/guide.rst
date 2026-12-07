@@ -389,8 +389,16 @@ A few things to note:
 * When `in_progress` is `True` you may leave tests out, or send them with a
   blank value (`None` or `""`), just as you can leave them empty when saving In
   Progress in the browser. They are saved as blank, not skipped, and you fill
-  them in later by editing the test list instance. Once `in_progress` is
-  `False`, every test needs a value or `'skipped': True` again.
+  them in later by editing the test list instance. When you complete it (an
+  edit with `in_progress` set to `False`), numeric, Boolean and upload tests
+  need a value or `'skipped': True` again. String, multiple choice and date
+  values are not checked, so remember to send them.
+* If a composite test's calculation procedure fails, the request is refused
+  and the error is returned, unless the composite test is waiting on a blank or
+  skipped input and you marked it as skipped (or the test list is In
+  Progress).
+* When you edit a test list instance, a test you skipped earlier stays skipped
+  (and keeps its comment) unless you send it again.
 * The `url` key contains the hyperlink where you can view the completed TestListInstance online.
 
 Performing A Test List Cycle
@@ -402,11 +410,11 @@ test list cycle you want to perform (e.g. if you want to perform day 1, you
 would use `'day': 0`, and if you want to perform day 2, you would use `'day':
 1`).
 
-Composite tests see the day the way people do, though: `META["cycle_day"]` is
-1-based, exactly as it is when the test list is performed in the browser. A
-request with `'day': 0` gives composite tests `META["cycle_day"] == 1`. (Before
-QATrack+ 4.1, composite tests performed through the API were given the 0-based
-value instead.)
+Composite and upload tests see the day the way people do, though:
+`META["cycle_day"]` is 1-based, exactly as it is when the test list is
+performed in the browser. A request with `'day': 0` gives their calculation
+procedures `META["cycle_day"] == 1`. (Before QATrack+ 4.1, tests performed
+through the API were given the 0-based value instead.)
 
 Example data to perform day 2 of a test list cycle would look something like:
 
