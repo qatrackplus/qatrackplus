@@ -4,7 +4,7 @@ from functools import wraps
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
-from django.db import ProgrammingError, connection
+from django.db import IntegrityError, ProgrammingError, connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 from django_q.models import Schedule
@@ -140,6 +140,27 @@ def run_periodic_scheduler(model, log_name, handler, time_field="time", recurren
 
                 if occurrences:
                     send_time = dt.replace(tzinfo=tz)
-                    handler(instance, send_time)
+                    try:
+                        # django-q2 refuses a duplicate name before writing anything, so in a worker
+                        # (autocommit) this changes nothing. It matters only inside an outer
+                        # transaction, as in the tests, where a write the database refused would
+                        # otherwise leave the rest of the loop running in a broken transaction.
+                        with transaction.atomic():
+                            handler(instance, send_time)
+                    except IntegrityError as err:
+                        # django-q2 refuses a schedule name it already holds. That is expected whenever
+                        # the same window is scheduled twice (this task was handed out again, or the
+                        # cluster is catching up after being stopped), and it must not stop every
+                        # other instance due in this window from being scheduled too. Anything else
+                        # is left to raise, so the task fails where an administrator will see it.
+                        logger.warning(
+                            "%s: not scheduling %s %s for %s: %s" % (
+                                log_name,
+                                model._meta.model_name,
+                                instance.id,
+                                send_time,
+                                err,
+                            )
+                        )
                 
                 break
