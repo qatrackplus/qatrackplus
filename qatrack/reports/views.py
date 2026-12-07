@@ -266,9 +266,10 @@ def schedule_report(request):
     try:
         report = models.SavedReport.objects.get(pk=request.POST.get("schedule-report"))
     except (ValueError, models.SavedReport.DoesNotExist):
-        # A missing or stale report id: an error rather than a server error.
-        resp = {'error': True, 'message': _("This report no longer exists.")}
-        resp['form'] = get_template("_form_horizontal.html").render({'form': ReportScheduleForm()})
+        # A missing or stale report id: shown in the form (the dialog displays only form errors), not a 500.
+        form = ReportScheduleForm(request.POST)
+        form.add_error(None, _("Report does not exist"))
+        resp = {'error': True, 'message': "", 'form': get_template("_form_horizontal.html").render({'form': form})}
         return JsonResponse(resp)
     if request.user != report.created_by:
         return HttpResponseForbidden()

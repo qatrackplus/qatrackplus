@@ -406,6 +406,7 @@ class TestScheduleReport(TestCase):
             resp = self.client.post(self.url, data)
             assert resp.status_code == 200, data
             assert resp.json()['error'], data
+            assert "Report does not exist" in resp.json()['form'], data
         assert not models.ReportSchedule.objects.exists()
 
     def test_not_editable(self):
@@ -486,7 +487,8 @@ class TestDeleteSchedule(TestCase):
     def test_set_schedule_straight_after_clear(self):
         """Clear, then Set with the form the clear sent back: it answered 500, as the cleared form had no report."""
         form = self.client.post(self.url, {'schedule-report': self.sr.id}).json()['form']
-        report_id = re.search(r'name="schedule-report"[^>]*value="(\d*)"', form).group(1)
+        found = re.search(r'name="schedule-report"[^>]*value="(\d*)"', form)
+        report_id = found.group(1) if found else ''
         data = {
             'schedule-report': report_id,
             'schedule-schedule': "RRULE:FREQ=WEEKLY;BYDAY=MO",
