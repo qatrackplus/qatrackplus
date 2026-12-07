@@ -9,6 +9,8 @@ These tests run only when ``USE_SQL_REPORTS = True``, since the app is not
 installed otherwise.
 """
 
+from unittest import mock
+
 import pytest
 from django.conf import settings
 from django.test import TestCase
@@ -39,6 +41,11 @@ class TestSqlExplorerPages(TestCase):
         from explorer.ee.db_connections.utils import default_db_connection
         from explorer.models import Query
 
+        # explorer posts anonymous usage stats to collect.sqlexplorer.io when a query runs; keep tests offline
+        stats_off = mock.patch('explorer.app_settings.EXPLORER_ENABLE_ANONYMOUS_STATS', False)
+        stats_off.start()
+        self.addCleanup(stats_off.stop)
+
         utils.create_user(is_superuser=True, uname='user', pwd='pwd')
         self.client.login(username='user', password='pwd')
         self.connection = default_db_connection()
@@ -56,9 +63,17 @@ class TestSqlExplorerPages(TestCase):
     def _assert_package_page(self, html):
         """The page is explorer's own, with a way back to QATrack+ and no stale assets."""
         assert 'explorer/main.' in html, "django-sql-explorer's script is missing"
+        assert 'href="%s"' % reverse('explorer_logs') in html, "django-sql-explorer's navigation bar is missing"
         assert 'href="%s"' % reverse('home') in html, 'no link back to QATrack+'
         for path in STALE_ASSETS:
             assert path not in html, path
+
+    def _assert_ran(self, resp, headers, data):
+        """The query ran. A status of 200 does not show that: explorer catches a
+        database error and puts it on the normal page."""
+        assert resp.context['error'] is None, resp.context['error']
+        assert [str(h) for h in resp.context['headers']] == headers
+        assert resp.context['data'] == data
 
     def test_index(self):
         self._assert_package_page(self._get('explorer_index'))
@@ -67,6 +82,7 @@ class TestSqlExplorerPages(TestCase):
         self._assert_package_page(self._get('query_detail', self.query.pk))
 
     def test_run_saved_query(self):
+        unit = utils.create_unit()
         resp = self.client.post(
             reverse('query_detail', args=[self.query.pk]),
             {
@@ -77,6 +93,32 @@ class TestSqlExplorerPages(TestCase):
         )
         assert resp.status_code == 200, resp.status_code
         self._assert_package_page(resp.content.decode())
+        self._assert_ran(resp, ['id', 'name'], [[unit.pk, unit.name]])
+
+    def test_saved_query_with_a_parameter(self):
+        """Opening or running a saved query that takes a parameter used to be a server error.
+
+        The old explorer/params.html used {% trans %} without loading i18n, so any
+        query with a $$parameter$$ raised TemplateSyntaxError (HTTP 500).
+        """
+        from explorer.models import Query
+
+        unit = utils.create_unit()
+        query = Query.objects.create(
+            title='Units from an id',
+            sql='SELECT id, name FROM units_unit WHERE id >= $$min_id:0$$',
+            database_connection=self.connection,
+        )
+        html = self._get('query_detail', query.pk)
+        self._assert_package_page(html)
+        assert unit.name in html, 'the query result is missing'
+
+        resp = self.client.post(
+            reverse('query_detail', args=[query.pk]) + '?params=min_id:0',
+            {'title': query.title, 'sql': query.sql, 'database_connection': self.connection.pk},
+        )
+        assert resp.status_code == 200, resp.status_code
+        assert unit.name in resp.content.decode(), 'the query result is missing'
 
     def test_create(self):
         self._assert_package_page(self._get('query_create'))
@@ -88,12 +130,13 @@ class TestSqlExplorerPages(TestCase):
         resp = self.client.post(
             reverse('explorer_playground'),
             {
-                'sql': 'SELECT 1',
+                'sql': 'SELECT 1 AS answer',
                 'database_connection': self.connection.pk,
             },
         )
         assert resp.status_code == 200, resp.status_code
         self._assert_package_page(resp.content.decode())
+        self._assert_ran(resp, ['answer'], [[1]])
 
     def test_logs(self):
         self._assert_package_page(self._get('explorer_logs'))
