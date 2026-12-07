@@ -28,6 +28,10 @@ the package QATrack+ uses for it, so they keep working as that package is
 updated. Use the **Back to QATrack+** link at the top of any query tool page to
 return to the rest of QATrack+.
 
+Because the pages are the package's own, they are only partly translated: if
+you use QATrack+ in French or Spanish, some of the query tool's labels will
+still be in English.
+
 .. note::
 
     The screenshots on this page were taken with an older version of the query
@@ -88,8 +92,8 @@ to have a default value filled in:
 Exporting the query
 -------------------
 
-If you would like to download your data, simply use the drop down on the `Save
-& Run` button to export your data to CSV, Excel, or JSON format.
+If you would like to download your data, use the `Download...` button beside
+`Save & Run` and choose CSV, Excel, or JSON format.
 
 
 .. figure:: images/query_download.png
