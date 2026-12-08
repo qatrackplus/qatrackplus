@@ -788,6 +788,88 @@ class TestComposite(TestCase):
         }
         self.assertDictEqual(values, expected)
 
+    # #570: while a dependency is still blank, hide only the errors that come
+    # from the blank input itself, and show everything else.
+
+    def _calculate_with_blank_test1(self, procedure, extra_tests=None):
+        self.tc.calculation_procedure = procedure
+        self.tc.save()
+        tests = {"testc": "", "test1": None, "test2": 2}
+        tests.update(extra_tests or {})
+        data = {
+            'tests': tests,
+            'meta': {},
+            'test_list_id': self.test_list.id,
+            'unit_id': self.unit.id,
+        }
+        request = self.factory.post(self.url, content_type='application/json', data=json.dumps(data))
+        request.user = self.user
+        response = self.view(request)
+        return json.loads(response.content.decode("UTF-8"))['results']
+
+    def test_blank_dependency_errors_are_hidden(self):
+        procedures = [
+            "result = test1 + test2",  # TypeError: unsupported operand type(s) ... 'NoneType'
+            "result = math.sqrt(test1) + test2",  # TypeError: must be real number, not NoneType
+            "result = test1.real + test2",  # AttributeError: 'NoneType' object has no attribute
+            "result = numpy.mean([test1, test2])",  # TypeError from numpy
+            "result = numpy.float64(test1) + test2",  # numpy turns None into nan
+        ]
+        for procedure in procedures:
+            results = self._calculate_with_blank_test1(procedure)
+            assert results['testc']['error'] is None, procedure
+            assert results['testc']['value'] is None, procedure
+
+    def test_blank_string_dependency_error_is_hidden(self):
+        tstr = utils.create_test(name="teststr", test_type=models.STRING)
+        utils.create_test_list_membership(self.test_list, tstr)
+        utils.create_unit_test_info(test=tstr, unit=self.unit)
+        # the browser sends a blank string test as ""
+        results = self._calculate_with_blank_test1("result = float(teststr) + test2", {"teststr": ""})
+        assert results['testc']['error'] is None
+
+    def test_failed_composite_dependency_error_is_hidden(self):
+        tcc = utils.create_test(name="testcc", test_type=models.COMPOSITE)
+        tcc.calculation_procedure = "result = 2*testc"
+        tcc.save()
+        utils.create_test_list_membership(self.test_list, tcc)
+        utils.create_unit_test_info(test=tcc, unit=self.unit)
+        results = self._calculate_with_blank_test1("result = test1 + test2", {"testcc": ""})
+        assert results['testc']['error'] is None
+        # testc never got a value, so testcc raises NameError for it
+        assert results['testcc']['error'] is None
+
+    def test_guard_and_lookup_on_blank_dependency_are_hidden(self):
+        procedures = [
+            "if test1 is not None:\n    result = test1 + test2",  # never sets a result
+            "result = {1: 10, 2: 20}[test1] + test2",  # KeyError: None
+        ]
+        for procedure in procedures:
+            results = self._calculate_with_blank_test1(procedure)
+            assert results['testc']['error'] is None, procedure
+            assert results['testc']['value'] is None, procedure
+
+    def test_no_result_shown_when_no_dependency_is_blank(self):
+        results = self._calculate_with_blank_test1("if test1 is None:\n    result = 1", {"test1": 1})
+        assert "KeyError" in results['testc']['error']
+
+    def test_unrelated_errors_shown_with_blank_dependency(self):
+        procedures = {
+            "result = test1 + tset2": "NameError",  # a typo
+            "import notamodule\nresult = test1 + test2": "ModuleNotFoundError",
+            "result = (test1 or 0) + test2 / 0": "ZeroDivisionError",
+            "result = test1 +* test2": "SyntaxError",
+            "result = {'a': 1}['b'] + (test1 or 0)": "KeyError",
+            # a TypeError or ValueError that has nothing to do with the blank
+            "result = (test1 or 0) + 'a'": "TypeError",
+            "result = int('abc') + (test1 or 0)": "ValueError",
+        }
+        for procedure, error in procedures.items():
+            results = self._calculate_with_blank_test1(procedure)
+            assert results['testc']['error'] is not None, procedure
+            assert error in results['testc']['error'], procedure
+            assert results['testc']['value'] is None, procedure
+
     def test_set_skip(self):
 
         ts = utils.create_test(name="test_skip", test_type=models.COMPOSITE)

@@ -651,6 +651,48 @@ def is_non_finite_number(value):
     return not math.isfinite(value)
 
 
+def caused_by_blank_input(exc, incomplete, non_finite=False, no_result=False):
+    """Return True if ``exc`` looks like the result of a blank input (#570).
+
+    While someone is part-way through a test list, a composite test whose
+    inputs are still blank will fail, and showing that as an error would just
+    be noise. Any *other* error, a typo in the procedure say, must still be
+    shown, so this only recognizes the errors a blank input actually produces.
+    Blank inputs reach the procedure as ``None`` (or ``""`` for a blank string
+    test), and a composite input that failed is not defined at all:
+
+    * ``NameError`` for one of the ``incomplete`` slugs: a composite
+      dependency that has no value yet.
+    * ``TypeError`` or ``AttributeError`` mentioning ``NoneType``: what Python
+      and numpy raise when ``None`` is used as a number, string, list or date
+      (``None + 1``, ``math.sqrt(None)``, ``None.year``, ``None[0]``...).
+    * ``ValueError`` quoting an empty string: converting a blank string test,
+      e.g. ``float('')``.
+    * A non-finite result (``non_finite``): numpy turns ``None`` into ``nan``.
+    * No result at all (``no_result``): the procedure ran without an error but
+      never set ``result``, which is what a guard such as
+      ``if test1 is not None: result = ...`` does while ``test1`` is blank.
+    * ``KeyError`` whose missing key is the blank value itself (``None`` or
+      ``""``): a lookup keyed on a blank input, e.g. ``factors[energy]``.
+
+    Everything else (``SyntaxError``, a ``NameError`` for any other name,
+    ``ImportError``, ``ZeroDivisionError``, a ``KeyError`` for any other key,
+    an explicit ``raise``...) is not caused by a blank input, so it is shown.
+    """
+    if non_finite or no_result:
+        return True
+    if isinstance(exc, KeyError):
+        return bool(exc.args) and (exc.args[0] is None or exc.args[0] == "")
+    if isinstance(exc, NameError) and not isinstance(exc, UnboundLocalError):
+        return getattr(exc, "name", None) in incomplete
+    message = str(exc)
+    if isinstance(exc, TypeError | AttributeError):
+        return "NoneType" in message
+    if isinstance(exc, ValueError):
+        return "''" in message
+    return False
+
+
 class CompositePerformer:
 
     def __init__(self, user, data):
@@ -747,6 +789,8 @@ class CompositePerformer:
         self.resolve_dependency_order()
 
         results = {}
+        # composite slug -> the inputs that had no value when it failed
+        self.incomplete_inputs = {}
 
         for slug in self.cyclic_tests:
             results[slug] = {
@@ -758,13 +802,17 @@ class CompositePerformer:
             raw_procedure = self.composite_tests[slug]
             procedure = process_procedure(raw_procedure)
             tb_limit = 5
+            non_finite = False
+            no_result = False
             try:
                 code = compile(procedure, "__QAT+COMP_%s" % slug, "exec")
                 exec(code, self.calculation_context)
                 key = "result" if "result" in self.calculation_context else slug
+                no_result = key not in self.calculation_context
                 result = self.calculation_context[key]
 
                 if is_non_finite_number(result):
+                    non_finite = True
                     raise ValueError(
                         _("%(test)s has a result of '%(test_result)s'") % {
                             'test': slug,
@@ -792,7 +840,7 @@ class CompositePerformer:
                     'comment': self.calculation_context.get("__comment__"),
                 }
                 self.calculation_context[slug] = result
-            except Exception:
+            except Exception as exc:
                 msg = traceback.format_exc(
                     limit=tb_limit, chain=True
                 ).split("__QAT+COMP_")[-1].replace("<module>", slug)
@@ -806,6 +854,7 @@ class CompositePerformer:
                     'user_attached': [],
                 }
 
+                incomplete = set()
                 for s in self.all_dependencies[slug]:
                     incomplete_composite = (
                         s in self.composite_tests and
@@ -814,8 +863,14 @@ class CompositePerformer:
                     incomplete_simple = s not in self.composite_tests and self.data['tests'][s] in (None, "")
 
                     if incomplete_simple or incomplete_composite:
-                        results[slug]['error'] = None
-                        break
+                        incomplete.add(s)
+
+                self.incomplete_inputs[slug] = incomplete
+
+                # Inputs still blank: hide the error only if the blank input
+                # is what caused it, so a real mistake is still shown (#570).
+                if incomplete and caused_by_blank_input(exc, incomplete, non_finite, no_result):
+                    results[slug]['error'] = None
             finally:
                 # clean up calculation context for next test
                 to_clean = ['result'] + [k for k in self.calculation_context.keys() if k not in self.context_keys]

@@ -282,7 +282,15 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
             test = ti.unit_test_info.test
             slug = test.slug
             if slug not in data['tests']:
-                if test.is_upload():
+                if ti.skipped:
+                    # keep a skipped test skipped when the request doesn't
+                    # resend it, rather than quietly turning it into a blank
+                    data['tests'][slug] = {'value': None, 'comment': ti.comment, 'skipped': True}
+                elif test.is_upload() and ti.get_value() is None:
+                    # nothing was uploaded yet (e.g. it was left blank while
+                    # In Progress), so there is no file to send back
+                    data['tests'][slug] = {'value': None, 'comment': ti.comment}
+                elif test.is_upload():
                     upload = ti.get_value()
                     data['tests'][slug] = {
                         'value': base64.b64encode(upload.attachment.read()).decode(),
@@ -291,8 +299,13 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
                         'comment': ti.comment,
                     }
                 else:
+                    value = ti.get_value()
+                    if test.is_boolean() and ti.value is None:
+                        # get_value() turns a blank Boolean into False, which
+                        # would quietly save "No" for a test nobody answered
+                        value = None
                     data['tests'][slug] = {
-                        'value': ti.get_value(),
+                        'value': value,
                         'comment': ti.comment,
                     }
             elif slug in data['tests'] and data['tests'][slug].get('skipped'):
@@ -313,6 +326,7 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
         if self.instance:
             self.add_data_from_instance(validated_data)
 
+        self.in_progress = bool(validated_data.get('in_progress', False))
         validated_data = self.preprocess(validated_data)
 
         test_qs = self.tl.all_tests().values_list("slug", "type", "calculation_procedure")
@@ -325,12 +339,16 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
 
         for slug, type_, procedure in test_qs:
 
+            provided_val = post_data.get('tests', {}).get(slug, {}).get("value")
+            if self.is_in_progress_blank(slug, type_, validated_data['tests'].get(slug), provided_val):
+                self.set_blank(validated_data['tests'][slug])
+                continue
+
             if slug not in validated_data['tests']:
                 missing.append(slug)
                 continue
 
             skipped = validated_data['tests'][slug].get("skipped")
-            provided_val = post_data.get('tests', {}).get(slug, {}).get("value")
             validated_val = validated_data['tests'][slug].get("value")
             if not skipped and type_ not in auto_types and not self.type_okay(type_, validated_val):
                 wrong_types.append(slug)
@@ -384,6 +402,55 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
 
         return validated_data
 
+    def fill_in_progress_blanks(self, tests):
+        """
+        Treat tests with no value as blank while a test list is In Progress.
+
+        The web form lets you save In Progress with tests still empty, and
+        stores them as blank values (not skipped). This does the same for the
+        API (#661): a test that is left out of the request, or sent with a
+        blank value, is filled in here as a blank so composite tests see it as
+        an incomplete input. Returns the slugs of the blank tests.
+
+        Only called when the request is In Progress; otherwise every test
+        still needs a value or a skip, exactly as before.
+        """
+        blanks = set()
+        # uploads count as calculated types, but a person still provides the file
+        auto_types = [models.CONSTANT] + list(models.COMPOSITE_TYPES)
+        for slug, type_ in self.tl.all_tests().values_list("slug", "type"):
+            if type_ in auto_types:
+                continue
+            d = tests.setdefault(slug, {})
+            if not d.get("skipped") and d.get("value") in (None, ""):
+                d['value'] = None
+                blanks.add(slug)
+        return blanks
+
+    def is_in_progress_blank(self, slug, type_, test_data, provided_val=None):
+        """Is this test blank, and allowed to be because the test list is In Progress?"""
+        if not self.in_progress or test_data is None or test_data.get("skipped"):
+            return False
+        if slug in self.blank_slugs:
+            return True
+        # A composite test whose inputs are still blank has no value yet. If
+        # the request sent it a value anyway, it is not blank: let the usual
+        # "calculated automatically" check refuse it rather than drop it.
+        return (
+            type_ in models.COMPOSITE_TYPES and
+            test_data.get("value") in (None, "") and
+            provided_val in (None, "")
+        )
+
+    def set_blank(self, test_data):
+        """Store a test as blank, the way the web form does for an In Progress test"""
+        test_data.update({
+            'value': None,
+            'string_value': "",
+            'date_value': None,
+            'datetime_value': None,
+        })
+
     def type_okay(self, type_, val):
         if type_ in models.STRING_TYPES + models.DATE_TYPES and not isinstance(val, str):
             try:
@@ -391,6 +458,13 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
             except Exception:
                 return False
         elif type_ in models.NUMERICAL_TYPES and not isinstance(val, Number):
+            return False
+        elif type_ == models.BOOLEAN and val is None and self.instance:
+            # Editing an existing instance: a Boolean that was left blank
+            # (e.g. while In Progress) has to be answered or skipped before
+            # the test list can be completed, as it does in the browser.
+            # Without this, a blank Boolean with a reference crashes the
+            # pass/fail calculation. New instances are checked as before.
             return False
         return True
 
@@ -429,6 +503,8 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
 
             self.day, self.tl = self.utc.get_list(day=self.day)
 
+        self.blank_slugs = self.fill_in_progress_blanks(validated_data['tests']) if self.in_progress else set()
+
         test_qs = self.tl.all_tests().values_list("id", "slug", "type", "constant_value")
 
         has_composite = False
@@ -444,6 +520,9 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
                     raise serializers.ValidationError("Incorrect constant value passed for %s" % slug)
                 d['value'] = cv
                 validated_data['tests'][slug] = d
+            elif type_ == models.UPLOAD and slug in self.blank_slugs:
+                # no file yet; nothing to process until it is uploaded
+                continue
             elif type_ == models.UPLOAD:
                 d = validated_data['tests'].get(slug, {})
                 uploads.append((pk, slug, d))
@@ -494,15 +573,25 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
                 comp_calc_data.pop('test_id', None)
 
             if has_composite:
-                results = CompositePerformer(user, comp_calc_data).calculate()
+                performer = CompositePerformer(user, comp_calc_data)
+                results = performer.calculate()
                 if not results['success']:  # pragma: no cover
                     raise serializers.ValidationError(', '.join(results.get("errors", [])))
 
                 for slug, test_data in results['results'].items():
-                    if test_data['error']:
+                    data = validated_data['tests'].get(slug, {})
+                    # A composite test whose inputs are blank has no value
+                    # yet. If the request skips it, or the test list is In
+                    # Progress, save it as the browser does, whatever its
+                    # procedure made of the blank. Which errors are worth
+                    # *showing* while inputs are blank (#570) must not decide
+                    # whether the request is saved.
+                    waiting_on_inputs = performer.incomplete_inputs.get(slug) and (
+                        data.get("skipped") or self.in_progress
+                    )
+                    if test_data['error'] and not waiting_on_inputs:
                         raise serializers.ValidationError("Error with %s test: %s" % (slug, test_data['error']))
 
-                    data = validated_data['tests'].get(slug, {})
                     data['comment'] = '\n'.join(c for c in [data.get("comment", ""), test_data.get("comment")] if c)
                     data['value'] = test_data['value']
                     validated_data['tests'][slug] = data
@@ -521,7 +610,10 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
             'meta': {
                 'test_list_name': self.tl.name,
                 'unit_number': self.utc.unit.number,
-                'cycle_day': self.day,
+                # self.day is the 0-based day the API takes and stores, but
+                # composite tests see a 1-based day in the browser (and the
+                # docs say so), so give them the same value here (#808).
+                'cycle_day': self.day + 1,
                 'work_completed': validated_data['work_completed'],
                 'work_started': validated_data['work_started'],
                 'username': self.context['request'].user.username,
