@@ -1,4 +1,5 @@
 import json
+from zoneinfo import ZoneInfo
 
 from django.contrib.admin.sites import AdminSite
 from django.contrib.contenttypes.models import ContentType
@@ -16,6 +17,7 @@ from qatrack.qa import admin as qa_admin
 from qatrack.qa import models as qa_models
 from qatrack.qa.tests import utils as qa_utils
 from qatrack.qa.utils import get_bool_tols, get_internal_user
+from qatrack.qatrack_core import scheduling
 from qatrack.service_log.tests import utils as sl_utils
 
 
@@ -1164,4 +1166,29 @@ class TestFrequencyForm(TestCase):
     def test_some_dates_excluded_by_exrule_saves(self):
         # 2 March 2026 is a Monday, so the Sunday exclusion leaves it
         form = self.form("RDATE:20260301T050000Z\nRDATE:20260302T050000Z\nEXRULE:FREQ=WEEKLY;BYDAY=SU")
+        assert form.is_valid(), form.errors
+
+    def test_interval_exrule_excludes_the_same_dates_before_and_after_saving(self):
+        """An EXRULE with an INTERVAL counts from DTSTART, which is only set when the Frequency is created"""
+        # 1, 8 and 15 February 2026 are Sundays. Counting every 2nd Sunday from
+        # the stored DTSTART (1 Jan 2012) excludes the 8th and leaves the 1st and 15th.
+        form = self.form(
+            "RDATE:20260201T050000Z\nRDATE:20260208T050000Z\nRDATE:20260215T050000Z\n"
+            "EXRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU"
+        )
+        assert form.is_valid(), form.errors
+        before = scheduling.specific_dates(form.cleaned_data['recurrences'])
+        frequency = form.save()
+        frequency = qa_models.Frequency.objects.get(pk=frequency.pk)
+        assert scheduling.specific_dates(frequency.recurrences) == before
+        assert [d.astimezone(ZoneInfo("America/Toronto")).day for d in before] == [1, 15]
+        assert frequency.nominal_interval == 14
+        # saving again must not change it
+        frequency.save()
+        frequency.refresh_from_db()
+        assert frequency.nominal_interval == 14
+
+    def test_date_kept_by_the_stored_start_is_not_rejected(self):
+        """Counted from the first date, the EXRULE would exclude it; counted from the stored DTSTART it does not"""
+        form = self.form("RDATE:20260201T050000Z\nEXRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU")
         assert form.is_valid(), form.errors

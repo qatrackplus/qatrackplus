@@ -65,10 +65,17 @@ Lets look at a couple of examples to demonstrate this system:
    in versions prior to v3.1.0.
 
 A frequency doesn't need a repeating rule at all: you can build one from a list
-of specific dates instead, for QC that follows a calendar of its own. Each time
-the test list is performed, its due date moves to the next date on the list.
+of specific dates instead, for QC that follows a calendar of its own. The QC
+Window works the same way as it does for a repeating rule. With a Start
+Interval, performing the test list within its QC Window (or after it) moves the
+due date forward to the next date on the list, and performing it before the QC
+Window leaves the due date unchanged. With no Start Interval, the due date is
+the first date on the list after the test list was performed, so QC done ahead
+of a date does not count for that date: set a Start Interval if QC done a few
+days early should count.
 Once the test list has been performed after the last date, there is no next
 date, so it no longer has a due date and won't be shown as due or overdue.
+The same is true of a service event schedule that uses such a frequency.
 Remember to add more dates before you run out. A frequency made only of
 exclusions, with no rules or dates to exclude them from, can't be saved.
 

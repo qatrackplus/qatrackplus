@@ -510,3 +510,81 @@ class TestSpecificDatesFrequency(TestCase):
             )
         utc.refresh_from_db()
         assert utc.due_date is None
+
+
+@override_settings(TIME_ZONE="America/Toronto")
+class TestScheduleWithQCWindowRunsOut(TestCase):
+    """A Frequency with a QC window (window_start) whose occurrences run out.
+
+    Performing the test list on or after the last occurrence must leave it with
+    no due date, as it does without a QC window. It used to raise TypeError,
+    so the result could not be saved at all.
+    """
+
+    def setUp(self):
+        self.tz = ZoneInfo("America/Toronto")
+        self.start = timezone.datetime(2012, 1, 1).replace(tzinfo=self.tz)
+
+    def dt(self, *args):
+        return timezone.datetime(*args).replace(tzinfo=self.tz)
+
+    def dates_frequency(self, window_start=7):
+        return models.Frequency.objects.create(
+            name="Specific dates with window",
+            slug="specific-dates-window",
+            recurrences=recurrence.Recurrence(
+                rdates=[self.dt(2026, m, 1) for m in (3, 6, 9)],
+                dtstart=self.start,
+            ),
+            window_start=window_start,
+            window_end=7,
+        )
+
+    def until_frequency(self, window_start=7):
+        rule = recurrence.Rule(recurrence.MONTHLY, bymonthday=[1], until=self.dt(2026, 9, 1, 23, 59))
+        return models.Frequency.objects.create(
+            name="Monthly until Sept",
+            slug="monthly-until-sept",
+            recurrences=recurrence.Recurrence(rrules=[rule], dtstart=self.start),
+            window_start=window_start,
+            window_end=7,
+        )
+
+    def test_calc_due_date_after_last_specific_date(self):
+        due = scheduling.calc_due_date(self.dt(2026, 9, 2, 9), self.dt(2026, 9, 1), self.dates_frequency())
+        assert due is None
+
+    def test_calc_due_date_on_last_specific_date(self):
+        """Performed on the day it is due, which is the last date on the list"""
+        due = scheduling.calc_due_date(self.dt(2026, 9, 1, 9), self.dt(2026, 9, 1), self.dates_frequency())
+        assert due is None
+
+    def test_calc_due_date_after_rule_has_ended(self):
+        due = scheduling.calc_due_date(self.dt(2026, 9, 2, 9), self.dt(2026, 9, 1), self.until_frequency())
+        assert due is None
+
+    def test_calc_due_date_before_window_of_last_date_keeps_due_date(self):
+        due_date = self.dt(2026, 9, 1)
+        assert scheduling.calc_due_date(self.dt(2026, 8, 20, 9), due_date, self.dates_frequency()) == due_date
+
+    def test_test_list_has_no_due_date_after_last_specific_date(self):
+        utc = qautils.create_unit_test_collection(frequency=self.dates_frequency())
+        for day in (datetime.date(2026, 6, 1), datetime.date(2026, 9, 2)):
+            qautils.create_test_list_instance(
+                unit_test_collection=utc,
+                work_completed=self.dt(day.year, day.month, day.day, 9),
+            )
+            # reload, as a new request would: the second result must see the due date the first one set
+            utc.refresh_from_db()
+        assert utc.due_date is None
+        assert utc.last_instance.work_completed == self.dt(2026, 9, 2, 9)
+
+    def test_test_list_has_no_due_date_after_rule_has_ended(self):
+        utc = qautils.create_unit_test_collection(frequency=self.until_frequency())
+        for day in (datetime.date(2026, 8, 1), datetime.date(2026, 9, 2)):
+            qautils.create_test_list_instance(
+                unit_test_collection=utc,
+                work_completed=self.dt(day.year, day.month, day.day, 9),
+            )
+            utc.refresh_from_db()
+        assert utc.due_date is None
