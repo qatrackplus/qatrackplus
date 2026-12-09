@@ -107,26 +107,30 @@ def tolerance_for_reference(tol, ref):
     )
 
 
-def history_date_range(history):
+def history_date_range(history, current=None):
     """Return the (start, end) dates for the chart link next to a test's history.
 
-    The range runs to the end of today, or later if any of the history is in
-    the future, and covers at least a year. ``history`` holds only the results
-    *before* the one being performed, viewed or reviewed, so ending the range
-    at the newest item in it left the current result off the chart (#658).
+    The range runs to the end of today, or later if ``current`` or any of the
+    history is in the future, and covers at least a year. ``history`` holds
+    only the results *before* the one being performed, viewed or reviewed, so
+    ending the range at the newest item in it left the current result off the
+    chart (#658). ``current`` is the completion date of that result, when
+    there is one: it is the only way a result dated after today gets covered.
     """
     one_year = timezone.timedelta(days=365)
     completed = [tli.work_completed for tli, __ in history if tli.work_completed]
-    end_date = end_of_day(max([timezone.now()] + completed))
-    start_date = start_of_day(min([end_date - one_year] + completed))
-    return start_date, end_date
+    # compare first and convert to day boundaries afterwards: now() and the
+    # completion dates are always both aware or both naive, the boundaries are not
+    latest = max([timezone.now()] + completed + ([current] if current else []))
+    earliest = min([latest - one_year] + completed)
+    return start_of_day(earliest), end_of_day(latest)
 
 
 @register.simple_tag
-def history_display(history, unit, test_list, test, frequency=None):
+def history_display(history, unit, test_list, test, frequency=None, current=None):
     template = get_template("qa/history.html")
 
-    start_date, end_date = history_date_range(history)
+    start_date, end_date = history_date_range(history, current)
     date_range = "%s - %s" % (format_as_date(start_date), format_as_date(end_date))
 
     c = {

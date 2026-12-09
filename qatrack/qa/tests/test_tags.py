@@ -5,6 +5,7 @@ from unittest import mock
 import recurrence
 from django.conf import settings
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from qatrack.qa import models
@@ -227,6 +228,27 @@ class TestHistoryDisplayDateRange(TestCase):
         )
         start, end = self.date_range([(future, None)] + history)
         assert end >= future.work_completed
+
+    def test_range_includes_current_result_completed_in_the_future(self):
+        current = self.now + timezone.timedelta(days=3)
+        start, end = qa_tags.history_date_range(self.history_for(1, 10), current)
+        assert end >= current
+        assert end - start >= timezone.timedelta(days=365)
+
+    def test_pages_pass_the_current_result_to_the_chart_link(self):
+        """The review, details and edit pages each cover a result completed after today"""
+        status = utils.create_status()
+        uti = models.UnitTestInfo.objects.get(unit=self.utc.unit, test=self.test)
+        self.history_for(1, 10)
+        completed = self.now + timezone.timedelta(days=3)
+        tli = utils.create_test_list_instance(unit_test_collection=self.utc, work_completed=completed)
+        utils.create_test_instance(tli, unit_test_info=uti, status=status, work_completed=completed)
+        self.client.login(username="user", password="password")
+        end = urllib.parse.quote(" - %s" % qa_tags.format_as_date(completed))
+        for name in ("review_test_list_instance", "view_test_list_instance", "edit_tli"):
+            with self.subTest(page=name):
+                response = self.client.get(reverse(name, kwargs={"pk": tli.pk}))
+                assert end in response.content.decode()
 
     def test_no_history_is_the_last_year(self):
         start, end = self.date_range([])
