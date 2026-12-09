@@ -465,18 +465,13 @@ class TestDeleteSchedule(TestCase):
         assert not payload['error']
         assert payload['message'] == "Schedule cleared"
 
-    def test_no_report_in_post(self):
-        """A post with no schedule-report (`get(pk=None)` raised SavedReport.DoesNotExist) is not a server error."""
-        resp = self.client.post(self.url, {})
-        assert resp.status_code == 200
-        assert resp.json()['message'] == "Schedule cleared"
-        assert models.ReportSchedule.objects.filter(report=self.sr).exists()
-
-    def test_unknown_report_in_post(self):
-        """Same for a schedule-report naming a report that does not exist."""
-        resp = self.client.post(self.url, {'schedule-report': self.sr.id + 10000})
-        assert resp.status_code == 200
-        assert resp.json()['message'] == "Schedule cleared"
+    def test_a_missing_or_stale_report_id_is_an_error_not_a_server_error(self):
+        """No id, an empty id, a non-numeric id and an unknown id: the same form error as Set, and nothing cleared."""
+        for data in ({}, {'schedule-report': ''}, {'schedule-report': 'abc'}, {'schedule-report': self.sr.id + 10000}):
+            resp = self.client.post(self.url, data)
+            assert resp.status_code == 200, data
+            assert resp.json()['error'], data
+            assert "Report does not exist" in resp.json()['form'], data
         assert models.ReportSchedule.objects.filter(report=self.sr).exists()
 
     def test_the_cleared_form_keeps_its_report(self):
