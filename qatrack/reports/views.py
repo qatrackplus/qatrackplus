@@ -256,6 +256,22 @@ def report_schedule_form(request, report_id):
     return JsonResponse(resp)
 
 
+def _posted_schedule_report(request):
+    """The report the schedule dialog posted, or None for a missing or stale id."""
+    try:
+        return models.SavedReport.objects.get(pk=request.POST.get("schedule-report"))
+    except (ValueError, models.SavedReport.DoesNotExist):
+        return None
+
+
+def _report_does_not_exist(request):
+    """The dialog shows only form errors, so a missing report is reported in the form, not as a 500."""
+    form = ReportScheduleForm(request.POST)
+    form.add_error(None, _("Report does not exist"))
+    template = get_template("_form_horizontal.html")
+    return JsonResponse({'error': True, 'message': "", 'form': template.render({'form': form})})
+
+
 @require_POST
 def schedule_report(request):
     """Set a schedule, or update a schedule for a report"""
@@ -263,7 +279,9 @@ def schedule_report(request):
     if not request.user.has_perm("reports.can_run_reports"):
         return HttpResponseForbidden()
 
-    report = models.SavedReport.objects.get(pk=request.POST.get("schedule-report"))
+    report = _posted_schedule_report(request)
+    if report is None:
+        return _report_does_not_exist(request)
     if request.user != report.created_by:
         return HttpResponseForbidden()
 
@@ -292,19 +310,22 @@ def schedule_report(request):
 @require_POST
 def delete_schedule(request):
 
+    report = _posted_schedule_report(request)
+    if report is None:
+        return _report_does_not_exist(request)
+
     try:
-        report = models.SavedReport.objects.get(pk=request.POST.get("schedule-report"))
-
-        if request.user != report.schedule.created_by:
+        schedule = report.schedule
+    except models.ReportSchedule.DoesNotExist:
+        schedule = None  # nothing to clear
+    if schedule is not None:
+        if request.user != schedule.created_by:
             return HttpResponseForbidden()
-
-        report.schedule.delete()
-
-    except (ValueError, models.ReportSchedule.DoesNotExist):
-        pass
+        schedule.delete()
 
     resp = {'error': False, 'message': _("Schedule cleared")}
-    form = ReportScheduleForm()
+    # The form keeps its report, so Set Schedule straight after Clear posts a real id.
+    form = ReportScheduleForm(initial={'report': report})
     template = get_template("_form_horizontal.html")
     resp['form'] = template.render({'form': form})
     return JsonResponse(resp)
