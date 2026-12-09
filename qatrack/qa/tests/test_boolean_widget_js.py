@@ -39,6 +39,11 @@ def boolean_arm():
     return match.group('arm')
 
 
+def boolean_code():
+    """The Boolean arm without its // comments, so a comment can neither satisfy a pin nor break one."""
+    return re.sub(r'//[^\n]*', '', boolean_arm())
+
+
 class TestBooleanSetValue:
 
     def test_js_booleans_are_converted(self):
@@ -54,3 +59,21 @@ class TestBooleanSetValue:
     def test_yes_is_not_the_fallback(self):
         """The old code checked Yes for anything that was not exactly 0."""
         assert '!self.inputs[0].checked' not in boolean_arm()
+
+    def test_only_exactly_0_or_1_is_accepted(self):
+        """`2` and `"1"` are not Yes: 0 and 1 are each compared strictly, and nothing is compared loosely."""
+        code = boolean_code()
+        assert re.search(r'value === 0\b', code), '0 is not compared strictly'
+        assert re.search(r'value === 1\b', code), '1 is not compared strictly'
+        assert not re.search(r'(?<![=!])[=!]=(?!=)', code), 'a loose == or != lets "1" and "" through'
+
+    def test_any_other_value_becomes_null(self):
+        """What is left over is stored as no answer, never as Yes."""
+        assert re.search(r'self\.value = [^;]*\bnull\s*;', boolean_code())
+
+    def test_radios_are_cleared_before_one_is_selected(self):
+        """A value that selects nothing must not leave an earlier Yes on the page."""
+        code = boolean_code()
+        clear = re.search(r'self\.inputs\.prop\(\s*["\']checked["\']\s*,\s*false\s*\)', code)
+        assert clear, 'the radios are never cleared'
+        assert clear.start() < code.index('[value='), 'the radios are cleared only after one is selected'
