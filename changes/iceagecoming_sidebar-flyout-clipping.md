@@ -1,0 +1,1 @@
+* **Perform QA**: Fixed the collapsed sidebar flyout menus (including the Test List Cycle day/month selector) being clipped inside the 50px sidebar strip, removed protruding hover label bars on icon-only sidebar toggle buttons in favour of tooltips, and removed the redundant "Test List Menu" sidebar header.
