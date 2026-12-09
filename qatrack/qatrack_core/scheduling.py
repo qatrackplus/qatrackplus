@@ -53,6 +53,10 @@ def calc_due_date(completed, due_date, frequency):
 
         # ok, we're inside or beyond QC window so get next due date
         next_due_date = frequency.recurrences.after(completed, dtstart=due_date)
+        if next_due_date is None:
+            # the schedule has run out (no specific dates left, or the rule's
+            # UNTIL/COUNT was reached), so there is nothing more to be due
+            return None
 
         # now, it's possible that we performed the test long after the due
         # date and now we're inside the next QC window so we have to check
@@ -99,13 +103,60 @@ def should_update_schedule(date, due_date, frequency):
     return start is None or start <= date
 
 
+def default_recurrence_start():
+    """The DTSTART a stored recurrence is given when it is created (see RecurrenceFieldMixin)"""
+    return timezone.datetime(2012, 1, 1).replace(tzinfo=ZoneInfo(settings.TIME_ZONE))
+
+
+def specific_dates(recurrence):
+    """The specific dates (RDATEs) of a recurrence that are not excluded, in order.
+
+    Both kinds of exclusion count: an EXDATE, and an EXRULE that the date
+    falls on.
+    """
+    excluded = set(recurrence.exdates)
+    dates = sorted(d for d in recurrence.rdates if d not in excluded)
+    if dates and recurrence.exrules:
+        # The rule set applies the EXRULEs; it needs a start to count them from.
+        # A recurrence that is not saved yet has none, so use the one it will be
+        # saved with: an EXRULE with an INTERVAL or COUNT must exclude the same
+        # dates before and after saving.
+        dtstart = recurrence.dtstart or default_recurrence_start()
+        if timezone.is_naive(dates[0]):
+            dtstart = timezone.make_naive(dtstart, dtstart.tzinfo)
+        ruleset = recurrence.to_dateutil_rruleset(dtstart=dtstart)
+        dates = [d for d in dates if d in ruleset]
+    return dates
+
+
 def calc_nominal_interval(recurrence):
     """Calculate avg number of days between tests for ordering purposes"""
+
+    days = []
+    if not recurrence.rrules:
+        # Made of specific dates only (#654). The general calculation below
+        # only looks at 2012-2017, so dates outside that range would give the
+        # length of the range instead; use the mean gap between the dates.
+        # Count distinct calendar days: a change to daylight saving time
+        # should not make a 92 day gap 91.96 days, and two times on the same
+        # day should not add a gap of 0 days.
+        days = sorted({
+            (timezone.localtime(d) if timezone.is_aware(d) else d).date() for d in specific_dates(recurrence)
+        })
+        if len(days) > 1:
+            deltas = [(d2 - d1).days for d1, d2 in zip(days, days[1:])]
+            return sum(deltas) / len(deltas)
+
     tz = timezone.get_current_timezone()
-    occurrences = recurrence.occurrences(
-        dtstart=timezone.datetime(2012, 1, 1).replace(tzinfo=tz),
-        dtend=end_of_day(timezone.datetime(2017, 12, 31).replace(tzinfo=tz)),
-    )
+    sample_start = timezone.datetime(2012, 1, 1).replace(tzinfo=tz)
+    sample_end = end_of_day(timezone.datetime(2017, 12, 31).replace(tzinfo=tz))
+
+    if not recurrence.rrules and len(days) == 1:
+        # A single date has no gap. Sort it after every repeating schedule,
+        # with the span of the sample below, which is what it got before.
+        return (sample_end - sample_start).total_seconds() / (60 * 60 * 24)
+
+    occurrences = recurrence.occurrences(dtstart=sample_start, dtend=sample_end)
     deltas = [(t2 - t1).total_seconds() / (60 * 60 * 24) for t1, t2 in zip(occurrences, occurrences[1:])]
     return sum(deltas) / len(deltas) if deltas else None
 
@@ -195,8 +246,7 @@ class RecurrenceFieldMixin:
     def relocalize_recurrence(self, recurrence_start=None):
         """Update recurrence fields start date"""
         if not recurrence_start:
-            tz = ZoneInfo(settings.TIME_ZONE)
-            recurrence_start = timezone.datetime(2012, 1, 1).replace(tzinfo=tz)
+            recurrence_start = default_recurrence_start()
         getattr(self, self.recurrence_field_name).dtstart = recurrence_start
 
     @classmethod

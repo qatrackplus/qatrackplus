@@ -1,9 +1,11 @@
 import datetime
+import urllib.parse
 from unittest import mock
 
 import recurrence
 from django.conf import settings
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from qatrack.qa import models
@@ -181,3 +183,82 @@ class TestAsQCWindow:
         utc.frequency = utils.create_frequency(name="w", slug="w", interval=7, window_end=4, save=False)
         window = qa_tags.as_qc_window(utc)
         assert window == ""
+
+
+class TestHistoryDisplayDateRange(TestCase):
+    """The chart link next to a test's history must include the result being viewed (#658)"""
+
+    def setUp(self):
+        self.utc = utils.create_unit_test_collection()
+        self.test = utils.create_test()
+        utils.create_test_list_membership(self.utc.tests_object, self.test)
+        self.now = timezone.now()
+
+    def history_for(self, *days_ago):
+        """History as TestListInstance.history() gives it: previous instances, newest first"""
+        history = []
+        for days in sorted(days_ago):
+            tli = utils.create_test_list_instance(
+                unit_test_collection=self.utc,
+                work_completed=self.now - timezone.timedelta(days=days),
+            )
+            history.append((tli, None))
+        return history
+
+    def date_range(self, history):
+        return qa_tags.history_date_range(history)
+
+    def test_range_runs_to_today_when_newest_history_is_yesterday(self):
+        start, end = self.date_range(self.history_for(1, 10))
+        assert end.date() == timezone.localtime(self.now).date()
+
+    def test_range_spans_at_least_a_year(self):
+        start, end = self.date_range(self.history_for(1, 10))
+        assert end - start >= timezone.timedelta(days=365)
+
+    def test_range_starts_at_oldest_history_when_older_than_a_year(self):
+        start, end = self.date_range(self.history_for(1, 500))
+        assert start <= self.now - timezone.timedelta(days=500)
+
+    def test_range_includes_future_history(self):
+        history = self.history_for(1)
+        future = utils.create_test_list_instance(
+            unit_test_collection=self.utc,
+            work_completed=self.now + timezone.timedelta(days=3),
+        )
+        start, end = self.date_range([(future, None)] + history)
+        assert end >= future.work_completed
+
+    def test_range_includes_current_result_completed_in_the_future(self):
+        current = self.now + timezone.timedelta(days=3)
+        start, end = qa_tags.history_date_range(self.history_for(1, 10), current)
+        assert end >= current
+        assert end - start >= timezone.timedelta(days=365)
+
+    def test_pages_pass_the_current_result_to_the_chart_link(self):
+        """The review, details and edit pages each cover a result completed after today"""
+        status = utils.create_status()
+        uti = models.UnitTestInfo.objects.get(unit=self.utc.unit, test=self.test)
+        self.history_for(1, 10)
+        completed = self.now + timezone.timedelta(days=3)
+        tli = utils.create_test_list_instance(unit_test_collection=self.utc, work_completed=completed)
+        utils.create_test_instance(tli, unit_test_info=uti, status=status, work_completed=completed)
+        self.client.login(username="user", password="password")
+        end = urllib.parse.quote(" - %s" % qa_tags.format_as_date(completed))
+        for name in ("review_test_list_instance", "view_test_list_instance", "edit_tli"):
+            with self.subTest(page=name):
+                response = self.client.get(reverse(name, kwargs={"pk": tli.pk}))
+                assert end in response.content.decode()
+
+    def test_no_history_is_the_last_year(self):
+        start, end = self.date_range([])
+        assert end.date() == timezone.localtime(self.now).date()
+        assert end - start >= timezone.timedelta(days=365)
+
+    def test_chart_link_includes_today(self):
+        html = qa_tags.history_display(
+            self.history_for(1, 10), self.utc.unit, self.utc.tests_object, self.test,
+        )
+        today = qa_tags.format_as_date(self.now)
+        assert "date_range=" in html
+        assert urllib.parse.quote(" - %s" % today) in html
