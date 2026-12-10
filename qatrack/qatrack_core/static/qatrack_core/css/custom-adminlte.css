@@ -342,7 +342,7 @@ body:not(.sidebar-collapse) .main-sidebar .sidebar {
 
 @media (max-width: 767px) {
     .main-sidebar .sidebar {
-        height: calc(100vh - 50px);
+        height: calc(100vh - 100px);
         overflow-y: auto;
         overflow-x: hidden;
         padding-bottom: 20px;
@@ -354,7 +354,6 @@ body:not(.sidebar-collapse) .main-sidebar .sidebar {
         display: none !important;
     }
     .sidebar-mini.sidebar-collapse .sidebar-menu > li:hover > .treeview-menu {
-        max-height: calc(100vh - 200px);
         overflow-y: auto;
         overflow-x: hidden;
     }

@@ -768,6 +768,8 @@
 
             <ul class="sidebar-menu">
 
+                <li class="header">{% trans "Test List Menu" %}</li>
+
                 {% if test_list.description or unit_test_collection.tests_object.description %}
                     <li title="{% trans "Toggle description visibility" %}" class="primary toggle-element" data-toggle="description"><a id="toggle-description" href="#!">
                         <i class="fa fa-stack fa-fw" aria-hidden="true">
@@ -859,7 +861,7 @@
                 {% endif %}
 
                 <li class="divider"></li>
-                <li title="{% trans "Click to toggle contacts visibility" %}" class="primary toggle-element" data-toggle="contacts">
+                <li title="{% trans "Toggle contacts visibility" %}" class="primary toggle-element" data-toggle="contacts">
                   <a id="toggle-contacts" href="#!">
                     <i class="fa fa-phone fa-fw" aria-hidden="true"></i>
                     <span>{% trans "Contacts" %}</span>
@@ -910,7 +912,7 @@
                 {% endif %}
 
                 <li class="divider"></li>
-                <li title="{% trans "Click to log a new fault" %}" class="primary toggle-element">
+                <li title="{% trans "Log a new fault" %}" class="primary toggle-element">
                   <a class="fault-modal-toggle" href="#" data-target="#fault-modal" data-toggle="modal">
                     <i class="fa fa-exclamation-triangle fa-fw" aria-hidden="true"></i>
                     <span>{% trans "Log Fault" %}</span>
