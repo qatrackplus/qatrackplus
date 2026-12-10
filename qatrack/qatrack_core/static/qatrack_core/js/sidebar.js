@@ -86,6 +86,20 @@ require(['jquery', 'icheck'], function($) {
             $(this).find('div').removeClass('hover');
         });
 
+        // Collapsed sidebar: a hover flyout opens under its own icon, so the room left
+        // for it depends on where that icon sits. Size it to end inside the window.
+        $('.sidebar-menu > li.treeview').on('mouseenter', function () {
+            var $menu = $(this).children('.treeview-menu');
+            if ($('body').hasClass('sidebar-collapse') && window.matchMedia('(min-width: 768px)').matches) {
+                var room = window.innerHeight - this.getBoundingClientRect().bottom - 10;
+                $menu.css('max-height', Math.max(room, 60) + 'px');
+            } else {
+                $menu.css('max-height', '');
+            }
+        }).on('mouseleave', function () {
+            $(this).children('.treeview-menu').css('max-height', '');
+        });
+
 
     });
 });

@@ -771,7 +771,7 @@
                 <li class="header">{% trans "Test List Menu" %}</li>
 
                 {% if test_list.description or unit_test_collection.tests_object.description %}
-                    <li class="primary toggle-element" data-toggle="description"><a id="toggle-description" href="#!">
+                    <li title="{% trans "Toggle description visibility" %}" class="primary toggle-element" data-toggle="description"><a id="toggle-description" href="#!">
                         <i class="fa fa-stack fa-fw" aria-hidden="true">
                             <i class="fa fa-file-text-o fa-stack-custom-main"></i>
                             <i class="fa fa-info fa-stack-custom-sub info"></i>
@@ -788,7 +788,7 @@
                 {% endif %}
 
                 {% if attachments|length > 0 %}
-                    <li class="primary toggle-element active" data-toggle="attachments"><a id="toggle-options" href="#!">
+                    <li title="{% trans "Toggle attachments visibility" %}" class="primary toggle-element active" data-toggle="attachments"><a id="toggle-options" href="#!">
                         <i class="fa fa-paperclip fa-fw" aria-hidden="true"></i>
                         <span>{% trans "Attachments" %}</span>
                     </a></li>
@@ -796,7 +796,7 @@
 
                 {% if form.instance.pk or rtsqa_id %}
                     {% if perms.service_log.add_serviceevent or service_events_ib|length > 0 %}
-                        <li class="primary toggle-element active" data-toggle="serviceevents"><a id="toggle-options" href="#!">
+                        <li title="{% trans "Toggle service events visibility" %}" class="primary toggle-element active" data-toggle="serviceevents"><a id="toggle-options" href="#!">
                             <i class="fa fa-wrench fa-fw" aria-hidden="true"></i>
                             <span>{% trans "Service Events" %}</span>
                         </a></li>
@@ -861,7 +861,7 @@
                 {% endif %}
 
                 <li class="divider"></li>
-                <li title="{% trans "Click to toggle contacts visibility" %}" class="primary toggle-element" data-toggle="contacts">
+                <li title="{% trans "Toggle contacts visibility" %}" class="primary toggle-element" data-toggle="contacts">
                   <a id="toggle-contacts" href="#!">
                     <i class="fa fa-phone fa-fw" aria-hidden="true"></i>
                     <span>{% trans "Contacts" %}</span>
@@ -912,7 +912,7 @@
                 {% endif %}
 
                 <li class="divider"></li>
-                <li title="{% trans "Click to log a new fault" %}" class="primary toggle-element">
+                <li title="{% trans "Log a new fault" %}" class="primary toggle-element">
                   <a class="fault-modal-toggle" href="#" data-target="#fault-modal" data-toggle="modal">
                     <i class="fa fa-exclamation-triangle fa-fw" aria-hidden="true"></i>
                     <span>{% trans "Log Fault" %}</span>
