@@ -13,6 +13,9 @@ from qatrack.accounts.backends import ActiveDirectoryGroupMembershipSSLBackend a
 from qatrack.accounts.backends import (
     QATrackAccountBackend,
     QATrackAdfsAuthCodeBackend,
+    WindowsIntegratedAuthenticationBackend,
+    differs_only_in_case,
+    find_existing_user,
 )
 from qatrack.qa.tests import utils
 
@@ -40,6 +43,80 @@ class TestCleanUsername:
     def test_accounts_clean(self):
         backend = QATrackAccountBackend()
         assert backend.clean_username("UserName") == "username"
+
+
+class TestExistingUserIsReused(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user('jsmith')
+        self.windows = WindowsIntegratedAuthenticationBackend()
+        self.adfs = QATrackAdfsAuthCodeBackend()
+        with mock.patch('qatrack.accounts.backends.ldap', create=True):
+            self.ad = ADBack()
+        self.attrs = dict(email='', first_name='', last_name='', member_of=[])
+
+    def test_ad_reuses_account_and_updates_attributes(self):
+        self.attrs['email'] = 'jsmith@example.org'
+        assert self.ad.get_or_create_user('JSmith', self.attrs) == self.user
+        self.user.refresh_from_db()
+        assert self.user.username == 'jsmith'
+        assert self.user.email == self.attrs['email']
+
+    def test_windows_reuses_account_without_configuring(self):
+        with mock.patch.object(self.windows, 'configure_user') as configure:
+            assert self.windows.authenticate(None, username='JSmith') == self.user
+            configure.assert_not_called()
+
+    def test_windows_without_creation(self):
+        self.windows.create_unknown_user = False
+        assert self.windows.authenticate(None, username='JSmith') == self.user
+        assert self.windows.authenticate(None, username='unknown') is None
+
+    def test_adfs_matches_after_cleaning_with_creation_disabled(self):
+        from django_auth_adfs.config import settings as adfs_settings
+
+        with mock.patch.object(adfs_settings, 'CREATE_NEW_USERS', False), override_settings(CLEAN_USERNAME_STRING='HQ/'):
+            claims = {'winaccountname': 'HQ/JSmith'}
+            assert self.adfs.create_user(claims) == self.user
+            assert claims['winaccountname'] == 'jsmith'
+
+    def test_exact_match_wins_even_when_seen_last(self):
+        other = User(username='JSmith')
+        with mock.patch.object(User.objects, 'filter', return_value=[other, self.user]):
+            assert find_existing_user('jsmith', self.ad.logger) == self.user
+
+    def test_ambiguous_login_warns_and_creates(self):
+        if User.objects.filter(username='JSMITH').exists():
+            pytest.skip('Username uniqueness prevents case variants on this database.')
+        User.objects.create_user('JSMITH')
+        with mock.patch.object(self.ad.logger, 'warning') as warning:
+            user = self.ad.get_or_create_user('JSmith', self.attrs)
+        warning.assert_called_once()
+        assert User.objects.get(username='JSmith') == user
+        assert User.objects.filter(username__iexact='jsmith').count() == 3
+
+    def test_unknown_account_is_created(self):
+        user = self.ad.get_or_create_user('newuser', self.attrs)
+        assert User.objects.get(username='newuser') == user
+        assert not user.has_usable_password()
+
+    def test_database_case_folding_is_checked_in_python(self):
+        admin = User(username='admin')
+        with mock.patch.object(User.objects, 'filter', return_value=[admin]) as query:
+            assert find_existing_user('admın', self.ad.logger) is None
+            query.assert_called_once_with(username__iexact='admın')
+
+    def test_only_letter_case_is_ignored(self):
+        assert differs_only_in_case('Élodie', 'élodie')
+        assert not differs_only_in_case('Élodie', 'Elodie')
+        assert not differs_only_in_case('admın', 'admin')
+        assert not differs_only_in_case('strasse', 'straße')
+
+    def test_exact_fallback_cannot_bypass_python_check(self):
+        admin = User(username='admin')
+        with mock.patch.object(User.objects, 'get_or_create', return_value=(admin, False)):
+            assert self.windows.authenticate(None, username='admın') is None
+        with mock.patch.object(AdfsAuthCodeBackend, 'create_user', return_value=admin), pytest.raises(PermissionDenied):
+            self.adfs.create_user({'winaccountname': 'admın'})
 
 
 class TestAdminFilter(TestCase):

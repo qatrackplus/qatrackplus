@@ -14,6 +14,26 @@ from django_auth_adfs.backend import AdfsAuthCodeBackend
 from qatrack.accounts.models import ActiveDirectoryGroupMap, DefaultGroup
 
 
+def differs_only_in_case(a, b):
+    return a.lower() == b.lower()
+
+
+def find_existing_user(username, logger):
+    """Database collations may also ignore accents or equate dotless ı with i."""
+    matches = []
+    for user in User.objects.filter(username__iexact=username):
+        if user.username == username:
+            return user
+        if differs_only_in_case(user.username, username):
+            matches.append(user)
+
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        logger.warning('Multiple accounts match %s ignoring case. No exact match found.', username)
+    return None
+
+
 class QATrackAccountBackend(ModelBackend):
 
     def __init__(self, *args, **kwargs):
@@ -153,11 +173,8 @@ class ActiveDirectoryGroupMembershipSSLBackend:
 
     def get_or_create_user(self, username, user_attrs):
 
-        try:
-            self.logger.debug("Looking for existing user with username: %s" % username)
-            user = User.objects.get(username=username)
-            self.logger.debug("Found existing user with username: %s" % username)
-        except User.DoesNotExist:
+        user = find_existing_user(username, self.logger)
+        if user is None:
             self.logger.debug("No existing user with username: %s" % username)
             user = User(username=username, is_staff=False, is_superuser=False)
             user.set_unusable_password()
@@ -234,6 +251,8 @@ class ActiveDirectoryGroupMembershipSSLBackend:
 
 class WindowsIntegratedAuthenticationBackend(ModelBackend):
 
+    logger = logging.getLogger('auth.WindowsIntegratedAuthenticationBackend')
+
     # Create a User object if not already in the database?
     create_unknown_user = True
 
@@ -250,19 +269,16 @@ class WindowsIntegratedAuthenticationBackend(ModelBackend):
             return
         username = self.clean_username(username)
 
-        # Note that this could be accomplished in one try-except clause, but
-        # instead we use get_or_create when creating unknown users since it has
-        # built-in safeguards for multiple threads.
-        if self.create_unknown_user:
-            user, created = User.objects.get_or_create(username=username)
-            if created:
-                user = self.configure_user(user)
-        else:
-            try:
-                user = User.objects.get(username=username)
-            except User.DoesNotExist:
-                pass
-        return user
+        user = find_existing_user(username, self.logger)
+        if user is not None or not self.create_unknown_user:
+            return user
+
+        # Retain protection against concurrent first logins. Even an exact
+        # database lookup can match a different name on some collations.
+        user, created = User.objects.get_or_create(username=username)
+        if not differs_only_in_case(user.username, username):
+            return None
+        return self.configure_user(user) if created else user
 
     def clean_username(self, username):
         """
@@ -343,9 +359,12 @@ class QATrackAdfsAuthCodeBackend(AdfsAuthCodeBackend):
                 raise PermissionDenied
 
         username = self.clean_username(username)
-        claims[adfs_settings.USERNAME_CLAIM] = username
-
-        return super().create_user(claims)
+        existing = find_existing_user(username, logger)
+        claims[adfs_settings.USERNAME_CLAIM] = existing.username if existing else username
+        user = super().create_user(claims)
+        if not differs_only_in_case(user.username, username):
+            raise PermissionDenied
+        return user
 
     def clean_username(self, username):
         """
