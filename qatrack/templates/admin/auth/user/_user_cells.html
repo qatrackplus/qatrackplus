@@ -1,0 +1,9 @@
+{% load i18n %}
+{% trans "Yes,No" as choices %}
+<td>{{ account.pk }}</td>
+<td><a href="{% url 'admin:auth_user_change' account.pk %}">{{ account.username }}</a></td>
+<td>{{ account.get_full_name }}</td>
+<td>{{ account.email }}</td>
+<td>{{ account.is_active|yesno:choices }}</td>
+<td>{{ account.is_staff|yesno:choices }}</td>
+<td>{{ account.is_superuser|yesno:choices }}</td>
