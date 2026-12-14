@@ -244,7 +244,7 @@ def delete_report(request):
 
 def report_schedule_form(request, report_id):
 
-    report = models.SavedReport.objects.get(pk=report_id)
+    report = get_object_or_404(models.SavedReport, pk=report_id)
     try:
         schedule = report.schedule
     except models.ReportSchedule.DoesNotExist:

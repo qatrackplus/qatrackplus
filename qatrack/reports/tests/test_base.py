@@ -429,6 +429,30 @@ class TestScheduleReport(TestCase):
         assert resp.status_code == 403
 
 
+class TestReportScheduleForm(TestCase):
+
+    def setUp(self):
+        self.user = User.objects.create_superuser("user", "a@b.com", "password")
+        self.client.force_login(self.user)
+
+    def test_form_for_report(self):
+        sr = models.SavedReport.objects.create(
+            report_type=qc.TestListInstanceSummaryReport.report_type,
+            report_format="pdf",
+            title="title",
+            filters={},
+            created_by=self.user,
+            modified_by=self.user,
+        )
+        resp = self.client.get(reverse("reports-schedule-form", kwargs={'report_id': sr.pk}))
+        assert resp.status_code == 200
+        assert 'form' in resp.json()
+
+    def test_deleted_report_is_not_found(self):
+        resp = self.client.get(reverse("reports-schedule-form", kwargs={'report_id': 99999}))
+        assert resp.status_code == 404
+
+
 class TestDeleteSchedule(TestCase):
 
     def setUp(self):
