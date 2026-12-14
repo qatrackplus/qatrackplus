@@ -7,6 +7,7 @@ from django_q.tasks import schedule
 
 from qatrack.notifications.models import ServiceEventSchedulingNotice
 from qatrack.qatrack_core.email import send_email_to_users
+from qatrack.qatrack_core.models import ScheduledDelivery
 from qatrack.qatrack_core.tasks import run_periodic_scheduler
 
 logger = logging.getLogger('django-q2')
@@ -26,7 +27,8 @@ def run_scheduling_notices():
 def schedule_service_event_scheduling_notice(notice, send_time):
 
     logger.info("Service Event Scheduling notification %s for %s" % (notice.pk, send_time))
-    name = "Send notification %d %s" % (notice.pk, send_time.isoformat())
+    # the type is part of the name because pks are only unique within one type of notice
+    name = "Send %s %d %s" % (notice._meta.object_name, notice.pk, send_time.isoformat())
 
     schedule(
         "qatrack.notifications.service_log_scheduling.tasks.send_scheduling_notice",
@@ -64,25 +66,33 @@ def send_scheduling_notice(notice_id, task_name=""):
         )  # noqa: E501
         return
 
-    try:
-        send_email_to_users(
-            recipients,
-            "service_log_scheduling/email.html",
-            context={'notice': notice},
-            subject_template="service_log_scheduling/subject.txt",
-            text_template="service_log_scheduling/email.txt",
-        )
-        logger.info("Sent ServiceEventSchedulingNotice %s at %s" % (notice_id, timezone.now()))
-        try:
-            Schedule.objects.get(name=task_name).delete()
-        except:  # noqa: E722  # pragma: nocover
-            logger.exception("Unable to delete Schedule.name = %s after successful send" % task_name)
-    except:  # noqa: E722  # pragma: nocover
-        logger.exception("Error sending email for ServiceEventSchedulingNotice %s at %s." % (notice_id, timezone.now()))
+    claim = ScheduledDelivery.claim(notice, task_name)
+    if claim is None:
+        return
 
-        fail_silently = getattr(settings, "EMAIL_FAIL_SILENTLY", True)
-        if not fail_silently:
-            raise
+    try:
+        with claim:
+            try:
+                claim.sent = send_email_to_users(
+                    recipients,
+                    "service_log_scheduling/email.html",
+                    context={'notice': notice},
+                    subject_template="service_log_scheduling/subject.txt",
+                    text_template="service_log_scheduling/email.txt",
+                )
+                logger.info("Sent ServiceEventSchedulingNotice %s at %s" % (notice_id, timezone.now()))
+                try:
+                    Schedule.objects.get(name=task_name).delete()
+                except:  # noqa: E722  # pragma: nocover
+                    logger.exception("Unable to delete Schedule.name = %s after successful send" % task_name)
+            except:  # noqa: E722  # pragma: nocover
+                logger.exception(
+                    "Error sending email for ServiceEventSchedulingNotice %s at %s." % (notice_id, timezone.now())
+                )
+
+                fail_silently = getattr(settings, "EMAIL_FAIL_SILENTLY", True)
+                if not fail_silently:
+                    raise
     finally:
         notice.last_sent = timezone.now()
         notice.save()
