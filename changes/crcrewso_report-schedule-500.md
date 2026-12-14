@@ -1,0 +1,1 @@
+* **Reports**: Clicking *Set Schedule* straight after *Clear Schedule* in a saved report's schedule dialog no longer fails with a server error, and neither does opening, clearing or setting the schedule of a report that no longer exists.

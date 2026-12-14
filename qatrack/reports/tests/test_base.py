@@ -1,6 +1,7 @@
 import datetime
 import io
 import json
+import re
 from unittest import mock
 
 from django.contrib.admin.sites import AdminSite
@@ -400,6 +401,15 @@ class TestScheduleReport(TestCase):
         resp = self.client.post(self.url, {})
         assert resp.status_code == 403
 
+    def test_a_missing_or_stale_report_id_is_an_error_not_a_server_error(self):
+        """No id, an empty id (the cleared form, before it kept its report) and an unknown id each answered 500."""
+        for data in ({}, {'schedule-report': ''}, {'schedule-report': 10000}):
+            resp = self.client.post(self.url, data)
+            assert resp.status_code == 200, data
+            assert resp.json()['error'], data
+            assert "Report does not exist" in resp.json()['form'], data
+        assert not models.ReportSchedule.objects.exists()
+
     def test_not_editable(self):
         user = User.objects.create_user("reg_user", "a@b.com", "password")
         sr = models.SavedReport.objects.create(
@@ -418,6 +428,30 @@ class TestScheduleReport(TestCase):
         }
         resp = self.client.post(self.url, data)
         assert resp.status_code == 403
+
+
+class TestReportScheduleForm(TestCase):
+
+    def setUp(self):
+        self.user = User.objects.create_superuser("user", "a@b.com", "password")
+        self.client.force_login(self.user)
+
+    def test_form_for_report(self):
+        sr = models.SavedReport.objects.create(
+            report_type=qc.TestListInstanceSummaryReport.report_type,
+            report_format="pdf",
+            title="title",
+            filters={},
+            created_by=self.user,
+            modified_by=self.user,
+        )
+        resp = self.client.get(reverse("reports-schedule-form", kwargs={'report_id': sr.pk}))
+        assert resp.status_code == 200
+        assert 'form' in resp.json()
+
+    def test_deleted_report_is_not_found(self):
+        resp = self.client.get(reverse("reports-schedule-form", kwargs={'report_id': 99999}))
+        assert resp.status_code == 404
 
 
 class TestDeleteSchedule(TestCase):
@@ -455,6 +489,36 @@ class TestDeleteSchedule(TestCase):
         payload = self.client.post(self.url, {'schedule-report': self.sr.id}).json()
         assert not payload['error']
         assert payload['message'] == "Schedule cleared"
+
+    def test_a_missing_or_stale_report_id_is_an_error_not_a_server_error(self):
+        """No id, an empty id, a non-numeric id and an unknown id: the same form error as Set, and nothing cleared."""
+        for data in ({}, {'schedule-report': ''}, {'schedule-report': 'abc'}, {'schedule-report': self.sr.id + 10000}):
+            resp = self.client.post(self.url, data)
+            assert resp.status_code == 200, data
+            assert resp.json()['error'], data
+            assert "Report does not exist" in resp.json()['form'], data
+        assert models.ReportSchedule.objects.filter(report=self.sr).exists()
+
+    def test_the_cleared_form_keeps_its_report(self):
+        """The form sent back after a clear still names the report, so Set Schedule next posts a real id."""
+        form = self.client.post(self.url, {'schedule-report': self.sr.id}).json()['form']
+        assert re.search(r'name="schedule-report"[^>]*value="%d"' % self.sr.id, form)
+
+    def test_set_schedule_straight_after_clear(self):
+        """Clear, then Set with the form the clear sent back: it answered 500, as the cleared form had no report."""
+        form = self.client.post(self.url, {'schedule-report': self.sr.id}).json()['form']
+        found = re.search(r'name="schedule-report"[^>]*value="(\d*)"', form)
+        report_id = found.group(1) if found else ''
+        data = {
+            'schedule-report': report_id,
+            'schedule-schedule': "RRULE:FREQ=WEEKLY;BYDAY=MO",
+            'schedule-time': '00:00:00',
+            'schedule-emails': 'b@c.com',
+        }
+        resp = self.client.post(reverse("reports-schedule"), data)
+        assert resp.status_code == 200
+        assert not resp.json()['error']
+        assert models.ReportSchedule.objects.filter(report=self.sr).exists()
 
     def test_no_perms(self):
         user = User.objects.create_user("reg_user", "a@b.com", "password")
