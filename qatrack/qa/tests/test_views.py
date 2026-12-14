@@ -843,6 +843,10 @@ class TestComposite(TestCase):
         procedures = [
             "if test1 is not None:\n    result = test1 + test2",  # never sets a result
             "result = {1: 10, 2: 20}[test1] + test2",  # KeyError: None
+            "assert test1 is not None\nresult = test1 + test2",  # AssertionError
+            "assert test1 is not None, 'test1 is needed'\nresult = test1 + test2",
+            "result = 0 if numpy.isnan(test1) else test1 + test2",  # TypeError from a numpy ufunc
+            "result = test1 + test2 if numpy.isfinite(test1) else 0",
         ]
         for procedure in procedures:
             results = self._calculate_with_blank_test1(procedure)
@@ -863,12 +867,19 @@ class TestComposite(TestCase):
             # a TypeError or ValueError that has nothing to do with the blank
             "result = (test1 or 0) + 'a'": "TypeError",
             "result = int('abc') + (test1 or 0)": "ValueError",
+            # an attribute missing from something other than the blank value
+            "result = math.sqroot(test1 or 0) + test2": "AttributeError",
+            "result = 'abc'.nosuchmethod() + (test1 or 0)": "AttributeError",
         }
         for procedure, error in procedures.items():
             results = self._calculate_with_blank_test1(procedure)
             assert results['testc']['error'] is not None, procedure
             assert error in results['testc']['error'], procedure
             assert results['testc']['value'] is None, procedure
+
+    def test_assert_shown_when_no_dependency_is_blank(self):
+        results = self._calculate_with_blank_test1("assert test1 > 5\nresult = test1 + test2", {"test1": 1})
+        assert "AssertionError" in results['testc']['error']
 
     def test_set_skip(self):
 

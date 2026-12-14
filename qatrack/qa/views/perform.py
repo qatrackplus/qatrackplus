@@ -663,9 +663,19 @@ def caused_by_blank_input(exc, incomplete, non_finite=False, no_result=False):
 
     * ``NameError`` for one of the ``incomplete`` slugs: a composite
       dependency that has no value yet.
-    * ``TypeError`` or ``AttributeError`` mentioning ``NoneType``: what Python
-      and numpy raise when ``None`` is used as a number, string, list or date
-      (``None + 1``, ``math.sqrt(None)``, ``None.year``, ``None[0]``...).
+    * ``AttributeError`` raised on ``None`` itself (``None.year``). This is
+      read from the exception's ``obj``, not its message, so an attribute
+      missing from anything else (``math.sqroot``, ``"abc".foo``) is shown.
+    * ``TypeError`` mentioning ``NoneType``: what Python and numpy raise when
+      ``None`` is used as a number, string, list or date (``None + 1``,
+      ``math.sqrt(None)``, ``None[0]``...).
+    * ``TypeError`` from a numpy ufunc that can't take its input: checks such
+      as ``numpy.isnan(test1)`` and ``numpy.isfinite(test1)``, which
+      procedures use to guard against a missing value, raise this for ``None``
+      without naming ``NoneType``.
+    * ``AssertionError``: an ``assert`` is a guard on the inputs, for example
+      ``assert test1 is not None``, so while an input is blank its failure is
+      expected. It is shown as soon as every input has a value.
     * ``ValueError`` quoting an empty string: converting a blank string test,
       e.g. ``float('')``.
     * A non-finite result (``non_finite``): numpy turns ``None`` into ``nan``.
@@ -678,6 +688,9 @@ def caused_by_blank_input(exc, incomplete, non_finite=False, no_result=False):
     Everything else (``SyntaxError``, a ``NameError`` for any other name,
     ``ImportError``, ``ZeroDivisionError``, a ``KeyError`` for any other key,
     an explicit ``raise``...) is not caused by a blank input, so it is shown.
+
+    The two message checks fail safe: if a future Python or numpy words these
+    errors differently, the error is shown rather than hidden.
     """
     if non_finite or no_result:
         return True
@@ -685,9 +698,14 @@ def caused_by_blank_input(exc, incomplete, non_finite=False, no_result=False):
         return bool(exc.args) and (exc.args[0] is None or exc.args[0] == "")
     if isinstance(exc, NameError) and not isinstance(exc, UnboundLocalError):
         return getattr(exc, "name", None) in incomplete
+    if isinstance(exc, AssertionError):
+        return True
+    if isinstance(exc, AttributeError):
+        return exc.obj is None
     message = str(exc)
-    if isinstance(exc, TypeError | AttributeError):
-        return "NoneType" in message
+    if isinstance(exc, TypeError):
+        numpy_ufunc = "ufunc" in message and "not supported for the input types" in message
+        return "NoneType" in message or numpy_ufunc
     if isinstance(exc, ValueError):
         return "''" in message
     return False
