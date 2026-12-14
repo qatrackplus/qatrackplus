@@ -4,7 +4,7 @@ from unittest import mock
 
 import recurrence
 from django.conf import settings
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -262,3 +262,11 @@ class TestHistoryDisplayDateRange(TestCase):
         today = qa_tags.format_as_date(self.now)
         assert "date_range=" in html
         assert urllib.parse.quote(" - %s" % today) in html
+
+    @override_settings(USE_TZ=False)
+    def test_naive_completion_dates_do_not_raise(self):
+        """With USE_TZ off, now() and the completion dates are naive; they must not meet an aware bound"""
+        now = timezone.now()
+        history = [(mock.Mock(work_completed=now - timezone.timedelta(days=d)), None) for d in (1, 10)]
+        start, end = qa_tags.history_date_range(history, now + timezone.timedelta(days=3))
+        assert end - start >= timezone.timedelta(days=365)

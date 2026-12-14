@@ -123,7 +123,14 @@ def specific_dates(recurrence):
         # dates before and after saving.
         dtstart = recurrence.dtstart or default_recurrence_start()
         if timezone.is_naive(dates[0]):
-            dtstart = timezone.make_naive(dtstart, dtstart.tzinfo)
+            # with USE_TZ off a stored DTSTART is naive already
+            if timezone.is_aware(dtstart):
+                dtstart = timezone.make_naive(dtstart, dtstart.tzinfo)
+        else:
+            # A stored DTSTART is read back in UTC. Count from local midnight,
+            # as calc_due_date does, or dates in daylight time are matched
+            # differently before and after saving.
+            dtstart = dtstart.astimezone(ZoneInfo(settings.TIME_ZONE))
         ruleset = recurrence.to_dateutil_rruleset(dtstart=dtstart)
         dates = [d for d in dates if d in ruleset]
     return dates

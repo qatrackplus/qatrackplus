@@ -1192,3 +1192,16 @@ class TestFrequencyForm(TestCase):
         """Counted from the first date, the EXRULE would exclude it; counted from the stored DTSTART it does not"""
         form = self.form("RDATE:20260201T050000Z\nEXRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU")
         assert form.is_valid(), form.errors
+
+    def test_exrule_excludes_the_same_dates_before_and_after_saving_in_daylight_time(self):
+        """A stored DTSTART is read back in UTC, where local midnight is an hour earlier in summer"""
+        # 7, 14 and 21 June 2026 are Sundays; midnight in Toronto is 04:00Z in June
+        form = self.form(
+            "RDATE:20260607T040000Z\nRDATE:20260614T040000Z\nRDATE:20260621T040000Z\n"
+            "EXRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU"
+        )
+        assert form.is_valid(), form.errors
+        before = scheduling.specific_dates(form.cleaned_data['recurrences'])
+        frequency = qa_models.Frequency.objects.get(pk=form.save().pk)
+        assert scheduling.specific_dates(frequency.recurrences) == before
+        assert [d.astimezone(ZoneInfo("America/Toronto")).day for d in before] == [7, 21]

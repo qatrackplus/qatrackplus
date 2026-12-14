@@ -511,6 +511,24 @@ class TestSpecificDatesFrequency(TestCase):
         utc.refresh_from_db()
         assert utc.due_date is None
 
+    def test_naive_dates_with_a_naive_start_and_an_exrule(self):
+        """With USE_TZ off a stored recurrence comes back naive, its DTSTART included"""
+        sunday, monday = timezone.datetime(2026, 3, 1), timezone.datetime(2026, 3, 2)
+        r = recurrence.Recurrence(
+            rdates=[sunday, monday],
+            exrules=[recurrence.Rule(recurrence.WEEKLY, byday=[recurrence.SU])],
+            dtstart=timezone.datetime(2012, 1, 1),
+        )
+        assert scheduling.specific_dates(r) == [monday]
+
+    def test_naive_dates_with_no_start_and_an_exrule(self):
+        sunday, monday = timezone.datetime(2026, 3, 1), timezone.datetime(2026, 3, 2)
+        r = recurrence.Recurrence(
+            rdates=[sunday, monday],
+            exrules=[recurrence.Rule(recurrence.WEEKLY, byday=[recurrence.SU])],
+        )
+        assert scheduling.specific_dates(r) == [monday]
+
 
 @override_settings(TIME_ZONE="America/Toronto")
 class TestScheduleWithQCWindowRunsOut(TestCase):
