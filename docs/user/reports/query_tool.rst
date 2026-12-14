@@ -19,7 +19,24 @@ database queries/reports. To access the tool, select the **Query Tool** option
 from the `Trends & Analysis` menu.
 
 From this main query tool page, you can select an existing query to run, or
-create a new one using the `New Query` or `Playground` links in the sidebar.
+create a new one using the `New Query` or `Playground` links in the bar across
+the top of the page.
+
+The query tool has its own look, separate from the rest of QATrack+: its pages
+come straight from `django-sql-explorer <https://django-sql-explorer.readthedocs.io/>`__,
+the package QATrack+ uses for it, so they keep working as that package is
+updated. Use the **Back to QATrack+** link at the top of any query tool page to
+return to the rest of QATrack+.
+
+Because the pages are the package's own, they are only partly translated: if
+you use QATrack+ in French or Spanish, some of the query tool's labels will
+still be in English.
+
+.. note::
+
+    The screenshots on this page were taken with an older version of the query
+    tool, so some buttons may look a little different or sit in a different
+    place. They still work the same way.
 
 Permissions Required
 --------------------
@@ -75,8 +92,8 @@ to have a default value filled in:
 Exporting the query
 -------------------
 
-If you would like to download your data, simply use the drop down on the `Save
-& Run` button to export your data to CSV, Excel, or JSON format.
+If you would like to download your data, use the `Download...` button beside
+`Save & Run` and choose CSV, Excel, or JSON format.
 
 
 .. figure:: images/query_download.png
@@ -110,7 +127,7 @@ directly to this pivot table.
 Deleting a Query
 ----------------
 
-In order to delete a query, navigate to the `Saved Queries` page and click the
+In order to delete a query, go to the main query tool page and click the
 trash can icon next to the query.
 
 

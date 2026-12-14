@@ -24,9 +24,6 @@ require.config({
         codemirror: siteConfig.STATIC_URL + 'codemirror/lib/codemirror',
         d3: siteConfig.STATIC_URL + 'd3/js/d3',
         c3: siteConfig.STATIC_URL + 'c3/js/c3.min',
-        explorer: siteConfig.STATIC_URL + 'explorer/js/explorer',
-        'explorer.queryList': siteConfig.STATIC_URL + 'explorer/js/query-list',
-        qatexplorer: siteConfig.STATIC_URL + 'explorer/js/qat-explorer',
         saveSvgAsPng: siteConfig.STATIC_URL + 'd3/js/saveSvgAsPng',
         canvg: siteConfig.STATIC_URL + 'd3/js/canvg',
         rgbcolor: siteConfig.STATIC_URL + 'd3/js/rgbcolor.min',
@@ -50,8 +47,6 @@ require.config({
         jquery: siteConfig.STATIC_URL + 'jquery/js/jquery.min',
         "qatrack-jquery": siteConfig.STATIC_URL + 'jquery/js/qatrack-jquery',
         'jquery-ui': siteConfig.STATIC_URL + 'jqueryui/js/jquery-ui.min',
-        'jquery-ui-sql': siteConfig.STATIC_URL + 'explorer/js/jquery-ui.min',
-        'jquery-cookie': siteConfig.STATIC_URL + 'explorer/js/jquery.cookie.min',
         json2: siteConfig.STATIC_URL + 'json2/js/json2',
         list: siteConfig.STATIC_URL + 'list/js/list.min',
         listable: siteConfig.STATIC_URL + 'listable/js/listable',
@@ -153,22 +148,6 @@ require.config({
             exports: 'DateRangePicker',
             deps: ['jquery', 'moment']
         },
-        explorer: {
-            deps: [
-                'jquery',
-                'jquery-ui-sql',
-                'bootstrap',
-                'jquery-cookie',
-                'lodash',
-                'list',
-                'codemirror',
-                'floatthead',
-                'pivottable/pivot.min',
-                'pivottable/d3_renderers.min',
-                'pivottable/c3_renderers.min',
-                'qatexplorer'
-            ]
-        },
         flatpickr: {
             exports: 'Flatpickr',
             deps: ['jquery']
@@ -184,9 +163,6 @@ require.config({
         },
         jquery: {
             exports: '$'
-        },
-        "jquery-cookie": {
-            deps: ['jquery']
         },
         "qatrack-jquery": {
             deps: ['jquery']
