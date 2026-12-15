@@ -320,6 +320,9 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
 
     def validate(self, data):
         post_data = copy.deepcopy(data)
+        # the tests this request sent, as opposed to the ones an edit fills
+        # in from the saved instance (see add_data_from_instance)
+        self.sent_slugs = set(post_data.get('tests', {}))
 
         validated_data = super().validate(data)
 
@@ -367,6 +370,9 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
                 dt = parse_datetime(d.pop('value', ""))
                 dt = timezone.make_aware(dt) if dt and timezone.is_naive(dt) else dt
                 d['datetime_value'] = dt
+            elif type_ == models.UPLOAD and self.is_skipped_upload(d):
+                # skipped without a file, so no attachment or analysis to store
+                d.update({'value': None, 'string_value': "", 'json_value': ""})
             elif type_ == models.UPLOAD and slug in validated_data['tests']:
                 # remove base64 data
                 d.pop('value', "")
@@ -423,7 +429,9 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
                 continue
             d = tests.setdefault(slug, {})
             if not d.get("skipped") and d.get("value") in (None, ""):
-                d['value'] = None
+                # a procedure sees a blank string test as "", as it does in the
+                # browser; every other blank is None
+                d['value'] = "" if type_ == models.STRING else None
                 blanks.add(slug)
         return blanks
 
@@ -441,6 +449,10 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
             test_data.get("value") in (None, "") and
             provided_val in (None, "")
         )
+
+    def is_skipped_upload(self, test_data):
+        """Is this upload test skipped, with no file sent for it?"""
+        return bool(test_data) and bool(test_data.get("skipped")) and test_data.get("value") in (None, "")
 
     def set_blank(self, test_data):
         """Store a test as blank, the way the web form does for an In Progress test"""
@@ -523,6 +535,9 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
             elif type_ == models.UPLOAD and slug in self.blank_slugs:
                 # no file yet; nothing to process until it is uploaded
                 continue
+            elif type_ == models.UPLOAD and self.is_skipped_upload(validated_data['tests'].get(slug)):
+                # skipped without a file: there is nothing to process
+                continue
             elif type_ == models.UPLOAD:
                 d = validated_data['tests'].get(slug, {})
                 uploads.append((pk, slug, d))
@@ -603,9 +618,18 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
     def data_to_composite(self, validated_data):
         """Convert API post data to format suitable for CompositePerformer"""
 
+        # The browser sends a blank number or Boolean as null, never "". Give
+        # procedures the same thing, so a blank is recognized as a blank.
+        string_slugs = set(
+            self.tl.all_tests().filter(type__in=models.STRING_TYPES).values_list("slug", flat=True)
+        )
+
+        def as_input(slug, value):
+            return None if value == "" and slug not in string_slugs else value
+
         data = {
             'tests': {
-                k: v.get("value") for k, v in validated_data['tests'].items()
+                k: as_input(k, v.get("value")) for k, v in validated_data['tests'].items()
             },
             'meta': {
                 'test_list_name': self.tl.name,
@@ -805,6 +829,7 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
             ti.skipped = tid.get("skipped", ti.skipped)
             ti.value = tid.get("value", ti.value)
             ti.string_value = tid.get("string_value", ti.string_value)
+            ti.json_value = tid.get("json_value", ti.json_value)
             ti.date_value = tid.get("date_value", ti.date_value)
             ti.datetime_value = tid.get("datetime_value", ti.datetime_value)
             ti.skipped = tid.get("skipped", False)
@@ -815,6 +840,18 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
                 ti.auto_review()
 
             ti.save()
+
+            slug = ti.unit_test_info.test.slug
+            if ti.unit_test_info.test.is_upload() and slug in self.sent_slugs and self.ti_attachments.get(slug):
+                # The request sent a file for this upload test: make it the
+                # test instance's file, as create() does and as the browser
+                # does when a file is replaced. An upload the request did not
+                # send was only re-read from the saved file to recalculate
+                # composite tests, so its attachments stay as they are.
+                ti.attachment_set.clear()
+                for a in Attachment.objects.filter(id__in=self.ti_attachments[slug]):
+                    a.testinstance = ti
+                    a.save()
 
         utc.set_due_date()
 

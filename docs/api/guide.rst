@@ -393,6 +393,11 @@ A few things to note:
   edit with `in_progress` set to `False`), numeric, Boolean and upload tests
   need a value or `'skipped': True` again. String, multiple choice and date
   values are not checked, so remember to send them.
+* An upload test can be skipped without sending a file
+  (`{'skipped': True}`). A file you send for an upload test when editing
+  replaces the file saved earlier, along with its analysis.
+* Editing a completed test list instance that holds a blank Boolean test is
+  refused until you send that test a value or `'skipped': True`.
 * If a composite test's calculation procedure fails, the request is refused
   and the error is returned, unless the composite test is waiting on a blank or
   skipped input and you marked it as skipped (or the test list is In
