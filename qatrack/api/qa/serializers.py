@@ -471,12 +471,11 @@ class TestListInstanceCreator(serializers.HyperlinkedModelSerializer):
                 return False
         elif type_ in models.NUMERICAL_TYPES and not isinstance(val, Number):
             return False
-        elif type_ == models.BOOLEAN and val is None and self.instance:
-            # Editing an existing instance: a Boolean that was left blank
-            # (e.g. while In Progress) has to be answered or skipped before
-            # the test list can be completed, as it does in the browser.
-            # Without this, a blank Boolean with a reference crashes the
-            # pass/fail calculation. New instances are checked as before.
+        elif type_ == models.BOOLEAN and val is None:
+            # A Boolean has to be answered or skipped before a test list is
+            # completed, as it does in the browser. A blank one with a
+            # reference would crash the pass/fail calculation, and one saved
+            # blank reads back as "No". (In Progress blanks never get here.)
             return False
         return True
 

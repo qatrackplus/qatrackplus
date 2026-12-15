@@ -1174,6 +1174,25 @@ class TestTestListInstanceAPI(APITestCase):
         assert not models.TestListInstance.objects.get().in_progress
         assert models.TestInstance.objects.get(unit_test_info__test=self.t1).value == 7
 
+    def test_blank_boolean_refused_on_create(self):
+        """A test list that isn't In Progress needs every Boolean answered or skipped"""
+        for with_reference in (False, True):
+            if with_reference:
+                # this used to crash the pass/fail calculation (500)
+                uti = models.UnitTestInfo.objects.get(test=self.t4, unit=self.unit)
+                uti.reference = utils.create_reference(value=1, ref_type=models.BOOLEAN)
+                uti.save()
+            self.data['tests']['test4'] = {'value': None}
+            resp = self.client.post(self.create_url, self.data)
+            assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+            assert "test4" in str(resp.data)
+            assert models.TestListInstance.objects.count() == 0
+
+        self.data['tests']['test4'] = {'skipped': True}
+        resp = self.client.post(self.create_url, self.data)
+        assert resp.status_code == status.HTTP_201_CREATED, resp.content
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t4).skipped
+
     def test_complete_in_progress_blank_boolean_is_not_no(self):
         """
         A Boolean left blank while In Progress must not turn into "No" when

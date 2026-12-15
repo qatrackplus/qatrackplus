@@ -396,8 +396,12 @@ A few things to note:
 * An upload test can be skipped without sending a file
   (`{'skipped': True}`). A file you send for an upload test when editing
   replaces the file saved earlier, along with its analysis.
-* Editing a completed test list instance that holds a blank Boolean test is
-  refused until you send that test a value or `'skipped': True`.
+* A Boolean test sent with a blank value (`None`) is refused unless the test
+  list is In Progress. Editing a completed test list instance that holds a
+  blank Boolean test is refused too, until you send that test a value or
+  `'skipped': True`.
+* Which composite test errors are returned while an input is blank is
+  described in :ref:`qa_composite_blank_inputs`.
 * If a composite test's calculation procedure fails, the request is refused
   and the error is returned, unless the composite test is waiting on a blank or
   skipped input and you marked it as skipped (or the test list is In
