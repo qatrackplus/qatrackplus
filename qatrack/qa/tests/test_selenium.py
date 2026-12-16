@@ -9,6 +9,7 @@ from django.test.utils import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format, get_format
+from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as e_c
@@ -1410,3 +1411,70 @@ class TestStringToleranceChoices(BaseQATests):
 
         assert str(self.abs_tol) in options, options
         assert str(self.mc_tol) not in options, options
+
+
+class TestPerformQCCycleSidebar(BaseQATests):
+    """The collapsed sidebar's cycle-day flyout opens over the page, fits the window, and a day can be chosen."""
+
+    # More days than fit under the cycle icon in the 1920x1080 test window.
+    N_DAYS = 40
+
+    def setUp(self):
+        with transaction.atomic():
+            super().setUp()
+            unit = utils.create_unit()
+            group = utils.create_group()
+            for p in Permission.objects.all():
+                group.permissions.add(p)
+            self.user.groups.add(group)
+            test_lists = []
+            for i in range(self.N_DAYS):
+                test_list = utils.create_test_list(name='cycle day list %d' % i)
+                utils.create_test_list_membership(test_list, utils.create_test(name='cycletest%d' % i), order=0)
+                test_lists.append(test_list)
+            cycle = utils.create_cycle(test_lists=test_lists)
+            self.utc = utils.create_unit_test_collection(unit=unit, test_collection=cycle)
+            self.utc.visible_to.add(group)
+            models.TestInstanceStatus.objects.create(name='foo', slug='foo', is_default=True)
+            self.url = reverse('perform_qa', kwargs={'pk': self.utc.pk})
+
+    def open_cycle_flyout(self):
+        self.login()
+        self.open(self.url)
+        menu = self.wait.until(e_c.presence_of_element_located((By.ID, 'menu-days')))
+        # The page drops its "loading" class once its scripts have run. The click
+        # handler on the days and the flyout sizing are both bound by then.
+        self.wait.until(
+            lambda driver: 'loading' not in driver.find_element(By.TAG_NAME, 'body').get_attribute('class'),
+            'the perform page to finish loading',
+        )
+        assert 'sidebar-collapse' in self.driver.find_element(By.TAG_NAME, 'body').get_attribute('class')
+        ActionChains(self.driver).move_to_element(menu).perform()
+
+    def test_choose_cycle_day_from_collapsed_sidebar(self):
+        self.open_cycle_flyout()
+        day_2 = self.driver.find_element(By.ID, 'day-2').find_element(By.XPATH, './ancestor::a')
+        # The link must be what is on screen at its own centre. When the sidebar clips
+        # the flyout, the element found there is the page behind it.
+        on_top = self.driver.execute_script(
+            'var r = arguments[0].getBoundingClientRect();'
+            'var e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);'
+            'return !!e && arguments[0].contains(e);', day_2
+        )
+        assert on_top, 'the cycle day flyout is clipped by the collapsed sidebar'
+
+        ActionChains(self.driver).move_to_element(day_2).click().perform()
+        self.wait.until(e_c.url_contains('day=2'), 'the perform page for day 2 after choosing it in the flyout')
+
+    def test_long_cycle_flyout_ends_inside_the_window(self):
+        self.open_cycle_flyout()
+        top, bottom, content_height, window_height = self.driver.execute_script(
+            'var el = document.getElementById("days-list"); var r = el.getBoundingClientRect();'
+            'return [r.top, r.bottom, el.scrollHeight, window.innerHeight];'
+        )
+        # Without this the test would pass with a list that fits anyway.
+        assert content_height > window_height - top, 'the test needs a cycle too long to fit; raise N_DAYS'
+        assert bottom <= window_height, 'the cycle day flyout runs past the bottom of the window (%s > %s)' % (
+            bottom, window_height
+        )
+
