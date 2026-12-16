@@ -65,8 +65,8 @@ def calc_due_date(completed, due_date, frequency):
         # ok, we're inside or beyond QC window so get next due date
         next_due_date = frequency.recurrences.after(completed, dtstart=due_date)
         if next_due_date is None:
-            # the schedule has run out (no specific dates left, or the rule's
-            # UNTIL/COUNT was reached), so there is nothing more to be due
+            # the schedule has run out (no specific dates left, or the rule has
+            # reached its end date), so there is nothing more to be due
             return None
 
         # now, it's possible that we performed the test long after the due
