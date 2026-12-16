@@ -1,5 +1,8 @@
+import datetime
 import unittest
+from zoneinfo import ZoneInfo
 
+import recurrence
 from django.conf import settings
 from django.db import connection, transaction
 from django.db.models import ProtectedError
@@ -8,6 +11,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from qatrack.accounts.tests.utils import create_group, create_user
+from qatrack.qa.models import Frequency
 from qatrack.qa.tests import utils as qa_utils
 from qatrack.service_log import models as sl_models
 from qatrack.service_log.tests import utils as sl_utils
@@ -374,3 +378,31 @@ class TestServiceAreaStr(TestCase):
         """Guards the specific regression rather than just 'some string'."""
         area = sl_utils.create_service_area(name='Linac Vault 2')
         assert str(area) != str(sl_models.ServiceArea._meta.verbose_name)
+
+
+class TestServiceEventScheduleRunsOut(TestCase):
+    """A service event schedule whose Frequency has no dates left"""
+
+    def test_no_due_date_after_last_specific_date_with_start_interval(self):
+        tz = ZoneInfo(settings.TIME_ZONE)
+
+        def dt(month, day, hour=9):
+            return timezone.datetime(2026, month, day, hour).replace(tzinfo=tz)
+
+        frequency = Frequency.objects.create(
+            name="Specific dates",
+            slug="specific-dates",
+            recurrences=recurrence.Recurrence(rdates=[dt(3, 1, 0), dt(6, 1, 0), dt(9, 1, 0)]),
+            window_start=7,
+            window_end=7,
+        )
+        ses = sl_utils.create_service_event_schedule(frequency=frequency)
+        due_dates = []
+        for serviced in (dt(2, 27), dt(6, 1), dt(9, 2)):
+            se = sl_utils.create_service_event(unit_service_area=ses.unit_service_area, datetime_service=serviced)
+            se.service_event_schedule = ses
+            # saving the last one used to raise TypeError
+            se.save()
+            ses.refresh_from_db()
+            due_dates.append(ses.due_date and timezone.localtime(ses.due_date).date())
+        assert due_dates == [datetime.date(2026, 3, 1), datetime.date(2026, 9, 1), None]

@@ -706,6 +706,43 @@ class TestComposite(TestCase):
         }
         self.assertDictEqual(values, expected)
 
+    def _boolean_default(self, procedure):
+        tbool = utils.create_test(name="test_bool", test_type=models.BOOLEAN)
+        tbool.calculation_procedure = procedure
+        tbool.save()
+        utils.create_test_list_membership(self.test_list, tbool)
+        utils.create_unit_test_info(test=tbool, unit=self.unit)
+        data = {
+            'defaults': True,
+            'tests': {"testc": "", "test1": None, "test2": None, "test_bool": None},
+            'meta': {},
+            'test_list_id': self.test_list.id,
+            'unit_id': self.unit.id,
+        }
+        request = self.factory.post(self.url, content_type='application/json', data=json.dumps(data))
+        request.user = self.user
+        response = self.view(request)
+        return json.loads(response.content.decode("UTF-8"))['results']['test_bool']['value']
+
+    def test_boolean_default_false_is_sent_as_0(self):
+        """
+        qa.js selects "No" only for the number 0, so a default of False must
+        reach the browser as 0, not as JSON false, which showed "Yes" (#680).
+        """
+        value = self._boolean_default("test_bool = False")
+        assert value == 0
+        assert not isinstance(value, bool)
+
+    def test_boolean_default_true_is_sent_as_1(self):
+        value = self._boolean_default("test_bool = True")
+        assert value == 1
+        assert not isinstance(value, bool)
+
+    def test_boolean_default_numpy_bool_is_sent_as_0(self):
+        value = self._boolean_default("test_bool = numpy.bool_(False)")
+        assert value == 0
+        assert not isinstance(value, bool)
+
     def test_composite_with_formatting(self):
 
         self.tc.formatting = "%.3E"
