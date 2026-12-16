@@ -44,7 +44,18 @@ def calc_due_date(completed, due_date, frequency):
             return frequency.recurrences.after(due_date, dtstart=due_date)
         else:
             # Normal classical mode behavior - advance from completed time
-            return frequency.recurrences.after(completed, dtstart=completed)
+            next_due_date = frequency.recurrences.after(completed, dtstart=completed)
+            if (
+                not is_classic_offset and next_due_date is not None and
+                should_update_schedule(completed, next_due_date, frequency) and
+                frequency.recurrences.after(next_due_date, dtstart=next_due_date) is None
+            ):
+                # Performed within the QC window of the last occurrence, so that
+                # occurrence is done and nothing is left. There is no due date
+                # here when the same result is saved again (reviewing it does
+                # that): without this check the last occurrence came due again.
+                return None
+            return next_due_date
 
     if due_date is None:
         return calc_initial_due_date(completed, frequency)

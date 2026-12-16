@@ -606,3 +606,25 @@ class TestScheduleWithQCWindowRunsOut(TestCase):
             )
             utc.refresh_from_db()
         assert utc.due_date is None
+
+    def test_last_date_done_early_does_not_come_due_again_when_saved_again(self):
+        """Reviewing a result saves it again, by which time the due date has been cleared"""
+        for frequency in (self.dates_frequency(), self.until_frequency()):
+            utc = qautils.create_unit_test_collection(
+                frequency=frequency, test_collection=qautils.create_test_list(name=frequency.slug)
+            )
+            models.UnitTestCollection.objects.filter(pk=utc.pk).update(due_date=self.dt(2026, 9, 1))
+            utc.refresh_from_db()
+            # Sept 1 is the last date, and its QC window opens on Aug 25
+            tli = qautils.create_test_list_instance(unit_test_collection=utc, work_completed=self.dt(2026, 8, 28, 9))
+            for _ in range(3):
+                utc.refresh_from_db()
+                assert utc.due_date is None, frequency.name
+                models.TestListInstance.objects.get(pk=tli.pk).save()
+
+    def test_no_due_date_yet_and_more_dates_left(self):
+        """Only the last date is special: otherwise a first result still sets the next date"""
+        frequency = self.dates_frequency()
+        assert scheduling.calc_due_date(self.dt(2026, 5, 28, 9), None, frequency) == self.dt(2026, 6, 1)
+        # before the last date's QC window, so it is still to be done
+        assert scheduling.calc_due_date(self.dt(2026, 8, 20, 9), None, frequency) == self.dt(2026, 9, 1)

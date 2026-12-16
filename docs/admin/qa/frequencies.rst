@@ -73,8 +73,9 @@ Window leaves the due date unchanged. With no Start Interval, the due date is
 the first date on the list after the test list was performed, so QC done ahead
 of a date does not count for that date: set a Start Interval if QC done a few
 days early should count.
-Once the test list has been performed after the last date, there is no next
-date, so it no longer has a due date and won't be shown as due or overdue.
+Once the test list has been performed for the last date (or any time after it),
+there is no next date, so it no longer has a due date and won't be shown as due
+or overdue.
 The same is true of a service event schedule that uses such a frequency.
 Remember to add more dates before you run out. A frequency made only of
 exclusions, with no rules or dates to exclude them from, can't be saved.

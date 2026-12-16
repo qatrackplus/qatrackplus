@@ -1205,3 +1205,34 @@ class TestFrequencyForm(TestCase):
         frequency = qa_models.Frequency.objects.get(pk=form.save().pk)
         assert scheduling.specific_dates(frequency.recurrences) == before
         assert [d.astimezone(ZoneInfo("America/Toronto")).day for d in before] == [7, 21]
+
+    def test_submitted_dtstart_does_not_change_the_interval(self):
+        """A new frequency is stored with DTSTART 2012-01-01, so a submitted one must not be used to check it"""
+        form = self.form(
+            "DTSTART:20260201T050000Z\n"
+            "RDATE:20260201T050000Z\nRDATE:20260208T050000Z\nRDATE:20260215T050000Z\n"
+            "EXRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU"
+        )
+        assert form.is_valid(), form.errors
+        frequency = qa_models.Frequency.objects.get(pk=form.save().pk)
+        assert frequency.nominal_interval == 14
+        frequency.save()
+        assert frequency.nominal_interval == 14
+
+    def test_submitted_dtstart_does_not_hide_that_every_date_is_excluded(self):
+        """Counted from the DTSTART it is stored with, the rule excludes Feb 8; counted from this one it doesn't"""
+        form = self.form(
+            "DTSTART:20260201T050000Z\nRDATE:20260208T050000Z\nEXRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU"
+        )
+        assert not form.is_valid()
+        assert 'recurrences' in form.errors
+
+    def test_dtstart_does_not_change_the_interval_without_the_form(self):
+        """The same, for a frequency created in code"""
+        recurrences = qa_admin.FrequencyForm().fields['recurrences'].clean(
+            "DTSTART:20260201T050000Z\n"
+            "RDATE:20260201T050000Z\nRDATE:20260208T050000Z\nRDATE:20260215T050000Z\n"
+            "EXRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU"
+        )
+        frequency = qa_models.Frequency.objects.create(name="f", slug="f", window_end=7, recurrences=recurrences)
+        assert frequency.nominal_interval == 14

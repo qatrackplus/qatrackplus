@@ -1444,6 +1444,10 @@ class FrequencyForm(forms.ModelForm):
         super().clean()
 
         recurrences = self.cleaned_data.get('recurrences')
+        if recurrences and not self.instance.pk:
+            # check a new frequency with the start it will be stored with
+            # (see RecurrenceFieldMixin), whatever start was submitted
+            recurrences.dtstart = scheduling.default_recurrence_start()
         if recurrences and not scheduling.calc_nominal_interval(recurrences):
             self.add_error(
                 'recurrences', 'This frequency has zero occurences. Please adjust the schedule and try again'
