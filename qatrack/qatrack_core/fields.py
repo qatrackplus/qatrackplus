@@ -47,6 +47,10 @@ class JSONField(models.TextField):
     def get_db_prep_save(self, value, *args, **kwargs):
         if value == "":
             return None
-        if isinstance(value, dict):
+        # Text is stored as given. Anything else, such as the list a
+        # return-to-service log holds once loaddata has read it, is stored as JSON.
+        # So a value that is itself a JSON string isn't stable: '"123"' reads
+        # back as '123', which then saves and reads back as the number 123.
+        if value is not None and not isinstance(value, str):
             value = json.dumps(value, cls=DjangoJSONEncoder)
         return value
