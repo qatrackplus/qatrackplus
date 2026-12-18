@@ -366,7 +366,7 @@ class QATrackAdfsAuthCodeBackend(AdfsAuthCodeBackend):
         permissions and may be adapting existing QATrack+ installations to use
         AD FS, we will not remove users from groups when using this backend.
         If you want to use the default behaviour (that is always sync groups)
-        then you can use the django_adfs.backends.AdfsAuthCodeBackend.
+        then you can use the django_auth_adfs.backend.AdfsAuthCodeBackend.
 
         Args:
             user (django.contrib.auth.models.User): User model instance

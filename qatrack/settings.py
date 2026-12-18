@@ -1013,10 +1013,13 @@ if DEBUG_TOOLBAR:
 
 USE_ADFS = (
     'qatrack.accounts.backends.QATrackAdfsAuthCodeBackend' in AUTHENTICATION_BACKENDS or
+    'django_auth_adfs.backend.AdfsAuthCodeBackend' in AUTHENTICATION_BACKENDS or
+    # the path older documentation gave, which never existed
     'django_adfs.backends.AdfsAuthCodeBackend' in AUTHENTICATION_BACKENDS
 )
 
-if USE_ADFS:
+# A site may have added the app itself while the plain backend wasn't recognised.
+if USE_ADFS and 'django_auth_adfs' not in INSTALLED_APPS:
     INSTALLED_APPS.append('django_auth_adfs')
 
 if USE_SQL_REPORTS:
