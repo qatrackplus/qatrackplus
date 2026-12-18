@@ -1,6 +1,6 @@
 """A ServiceLog entry whose `extra_info` cannot be read must not 500 the page.
 
-Older `extra_info` values are Python reprs - single-quoted - so they are not JSON. It used to
+Values restored from a `dumpdata` made before #938 are Python reprs - single-quoted - so they are not JSON. It used to
 be read by swapping every `'` for `"` and calling `json.loads`, which corrupts
 any value containing an apostrophe. The bare `except` then left the raw
 *string* in place and the template tag subscripted it, raising
@@ -21,6 +21,7 @@ from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
 
 from qatrack.accounts.tests.utils import create_user
+from qatrack.qatrack_core.templatetags import qatrack_tags
 from qatrack.qatrack_core.templatetags.qatrack_tags import (
     parse_extra_info,
     read_extra_info,
@@ -123,13 +124,13 @@ class TestRenderLogWithUnusualExtraInfo(TestCase):
         return render_log(log, self.user)
 
     def test_return_to_service_changes_are_listed(self):
-        """create_rts_log_details() records a list; reading it as a mapping showed 'All Deleted'."""
+        """create_rts_log_details() records a list, and each entry is listed."""
         html = self.render(sl_models.CHANGED_RTSQA, json.dumps([{'state': 'tli_reviewed', 'details': 'Daily QA'}]))
         assert 'Daily QA' in html
         assert 'All Deleted' not in html
 
     def test_an_unreadable_return_to_service_change_is_not_all_deleted(self):
-        """Copilot on c#19: a parse failure is missing detail, not a record that everything was deleted."""
+        """A parse failure is missing detail, not a record that everything was deleted."""
         for raw in ('{not parseable', json.dumps({'a': 1})):
             with self.subTest(raw=raw):
                 html = self.render(sl_models.CHANGED_RTSQA, raw)
@@ -146,8 +147,58 @@ class TestRenderLogWithUnusualExtraInfo(TestCase):
         html = self.render(sl_models.STATUS_SERVICE_EVENT, '{not parseable')
         assert 'changed status of service event' in html
 
+    def test_a_legacy_status_change_with_an_apostrophe_renders(self):
+        raw = "{'status_change': {'old': \"Don't use\", 'new': 'Service Complete'}, 'other_changes': {}}"
+        html = self.render(sl_models.STATUS_SERVICE_EVENT, raw)
+        assert "Don't use" in html
+
+    def test_a_legacy_modification_with_an_apostrophe_shows_its_detail(self):
+        raw = "{'problem_description': {'old': \"it's broken\", 'new': 'fixed'}}"
+        html = self.render(sl_models.MODIFIED_SERVICE_EVENT, raw)
+        assert 'it&#x27;s broken' in html
+
+    def test_a_legacy_deletion_with_an_apostrophe_shows_its_reason(self):
+        raw = "{'reason': 'Duplicate', 'comment': \"wasn't needed\"}"
+        html = self.render(sl_models.DELETED_SERVICE_EVENT, raw)
+        assert 'wasn&#x27;t needed' in html
+
     def test_a_status_change_renders_with_a_cold_colour_cache(self):
         cache.delete(settings.CACHE_SERVICE_STATUS_COLOURS)
         raw = json.dumps({'status_change': {'old': 'a', 'new': 'b'}, 'other_changes': {}})
         html = self.render(sl_models.STATUS_SERVICE_EVENT, raw)
         assert 'changed status of service event' in html
+
+
+class TestServiceLogInfo(TestCase):
+    """`ServiceLog.info()`, which the notification email reads, used `json.loads` alone and failed on a repr."""
+
+    def setUp(self):
+        self.user = create_user(is_superuser=True)
+        self.service_event = sl_utils.create_service_event()
+        qatrack_tags._unreadable_extra_info_logged.clear()  # pks repeat across test databases
+
+    def log(self, extra_info, log_type=sl_models.STATUS_SERVICE_EVENT):
+        return sl_models.ServiceLog.objects.create(
+            user=self.user, service_event=self.service_event, log_type=log_type, extra_info=extra_info
+        )
+
+    def test_a_repr_with_an_apostrophe_is_read(self):
+        info = self.log("{'status_change': {'old': \"Don't use\", 'new': 'Service Complete'}}").info()
+        assert info['status_change']['old'] == "Don't use"
+
+    def test_json_and_lists_are_read_as_before(self):
+        assert self.log(json.dumps({'a': {'old': 1, 'new': 2}})).info() == {'a': {'old': 1, 'new': 2}}
+        rts = [{'state': 'tli_reviewed', 'details': 'Daily QA'}]
+        assert self.log(json.dumps(rts), sl_models.CHANGED_RTSQA).info() == rts
+
+    def test_an_unreadable_value_is_empty_and_warned_once_by_pk(self):
+        log = self.log('{not parseable')
+        with mock.patch('qatrack.qatrack_core.templatetags.qatrack_tags.logger') as logger:
+            assert log.info() == {}
+            assert log.info() == {}
+        assert logger.warning.call_count == 1
+        assert logger.warning.call_args.args[1] == log.pk
+
+    def test_an_empty_value_is_empty(self):
+        assert self.log('').info() == {}
+
