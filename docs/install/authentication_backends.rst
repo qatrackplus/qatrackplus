@@ -126,7 +126,7 @@ can provide a convenient way for your users to log into QATrack+ using their
 hospital network login.
 
 There are two backends you can potentially use for using ADFS for SSO.  There
-is the raw `django_adfs.backends.AdfsAuthCodeBackend` which you can read more
+is the raw ``django_auth_adfs.backend.AdfsAuthCodeBackend`` which you can read more
 about at https://django-auth-adfs.readthedocs.io/en/latest/settings_ref.html
 and there is the `qatrack.accounts.backends.QATrackAdfsAuthCodeBackend` which
 is a wrapper around the `AdfsAuthCodeBackend` with some QATrack+ specific
@@ -139,8 +139,17 @@ functionality added. In order to enable one of these backends you need to set yo
         'qatrack.accounts.backends.QATrackAccountBackend',
         'qatrack.accounts.backends.QATrackAdfsAuthCodeBackend',
         # or comment above and uncomment below
-        # 'django_adfs.backends.AdfsAuthCodeBackend'
+        # 'django_auth_adfs.backend.AdfsAuthCodeBackend'
     ]
+
+.. warning::
+
+    The raw ``AdfsAuthCodeBackend`` replaces a user's QATrack+ groups with the
+    groups in their ADFS token at every sign-in, so a user can lose permissions
+    you gave them in QATrack+, such as performing or reviewing QC. It also
+    ignores your default groups, group map, qualifying groups and username
+    cleaning (``ACCOUNTS_CLEAN_USERNAME``, ``CLEAN_USERNAME_STRING``). Use
+    ``QATrackAdfsAuthCodeBackend`` unless that is what you want.
 
 
 Configuring your ADFS Server
