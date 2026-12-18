@@ -59,6 +59,17 @@ class TestServiceLogEmails(TestCase):
         assert len(mail.outbox) == 1
         assert "Service Event %s" % se in mail.outbox[0].subject
 
+    def test_a_change_recorded_as_a_repr_is_still_emailed(self):
+        """extra_info restored from a dumpdata made before #938 is a Python repr; the email's info() failed on it."""
+        se = sl_utils.create_service_event()
+        models.ServiceLog.objects.create(
+            user=self.user,
+            log_type=models.MODIFIED_SERVICE_EVENT,
+            service_event=se,
+            extra_info="{'problem_description': {'old': \"it's broken\", 'new': 'fixed'}}",
+        )
+        assert len(mail.outbox) == 1
+
     def test_created_no_recipients(self):
         self.recipients.groups.clear()
 

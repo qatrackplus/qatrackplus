@@ -747,9 +747,17 @@ class ServiceLog(models.Model):
         verbose_name_plural = _l("Service Event Logs")
 
     def info(self):
-        if self.extra_info and isinstance(self.extra_info, str):
-            return json.loads(self.extra_info)
-        return self.extra_info or {}
+        """`extra_info` as a dict (a list for return-to-service changes), or {} when it can't be read.
+
+        A value that has been through `dumpdata`/`loaddata` is a Python repr, not JSON, so this uses the same reader as
+        the service log pages (imported here, as that module imports this one).
+        """
+        from qatrack.qatrack_core.templatetags.qatrack_tags import read_extra_info
+
+        if not self.extra_info:
+            return {}
+        parsed = read_extra_info(self.extra_info, expect=(dict, list), log=self)
+        return {} if parsed is None else parsed
 
     @property
     def is_new(self):
