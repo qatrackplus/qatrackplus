@@ -8,6 +8,10 @@ register = template.Library()
 @register.simple_tag
 def part_list_in_storage(s):
 
+    # A blank row for a new location has no parts, and Django won't query an unsaved one.
+    if s.pk is None:
+        return ''
+
     psc = s.partstoragecollection_set.all()
 
     if len(psc) == 0:

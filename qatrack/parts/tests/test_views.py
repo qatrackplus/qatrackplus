@@ -261,3 +261,21 @@ class TestPartViews(TestCase):
     def test_parts_low_title(self):
         response = self.client.get(reverse('low_inventory_parts_list'))
         self.assertContains(response, 'Low Inventory Parts')
+
+
+class TestRoomAdmin(TestCase):
+    """The room admin lists the parts in each storage location, including its blank rows for new ones."""
+
+    def setUp(self):
+        qa_utils.create_user(is_superuser=True)
+        self.client.login(username='user', password='password')
+
+    def test_add_room_page_loads(self):
+        resp = self.client.get(reverse('admin:parts_room_add'))
+        assert resp.status_code == 200
+
+    def test_change_room_page_loads(self):
+        storage = sl_utils.create_storage()
+        sl_utils.create_part(add_storage=True)
+        resp = self.client.get(reverse('admin:parts_room_change', args=[storage.room.pk]))
+        assert resp.status_code == 200
