@@ -5,8 +5,11 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
+import pytest
 from django.contrib.sites.models import Site
 from django.core import mail, serializers
+from django.core.management import call_command
+from django.db import connection
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -15,6 +18,8 @@ from qatrack.qa.models import AutoSave
 from qatrack.qa.tests import utils
 from qatrack.qatrack_core.serializers import QATrackJSONEncoder
 from qatrack.qatrack_core.utils import end_of_day, relative_dates, start_of_day
+from qatrack.service_log.models import CHANGED_RTSQA, ServiceLog
+from qatrack.service_log.tests import utils as sl_utils
 
 
 class TestLoginViews(TestCase):
@@ -117,6 +122,63 @@ class TestJSONField:
         """None is passed through rather than dumped as the text 'null'."""
         obj = AutoSave(data=None)
         assert obj._meta.get_field("data").value_to_string(obj) is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("fmt", ["json", "xml"])
+@pytest.mark.parametrize("extra_info", [
+    [{"state": "tli_reviewed", "details": "Daily"}],
+    {"status_change": {"old": "New", "new": "Approved"}},
+], ids=["list", "dict"])
+def test_a_service_log_survives_dumpdata_and_loaddata(tmp_path, fmt, extra_info):
+    """A return-to-service log holds a list. loaddata read it back as one and
+    the save failed, which stopped the whole restore."""
+    log = ServiceLog.objects.create(
+        user=utils.create_user(),
+        service_event=sl_utils.create_service_event(),
+        log_type=CHANGED_RTSQA,
+        extra_info=json.dumps(extra_info),
+    )
+    backup = tmp_path / f"backup.{fmt}"
+    call_command("dumpdata", "service_log.servicelog", format=fmt, output=str(backup))
+    ServiceLog.objects.all().delete()
+
+    call_command("loaddata", str(backup), verbosity=0)
+
+    restored = ServiceLog.objects.get(pk=log.pk)
+    assert restored.extra_info == extra_info
+    assert json.loads(_stored_extra_info(log.pk)) == extra_info
+    restored.save()
+    assert ServiceLog.objects.get(pk=log.pk).extra_info == extra_info
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("fmt", ["json", "xml"])
+@pytest.mark.parametrize("stored", ["{'old': 'New', 'new': 'Approved'}", "['Daily']", None],
+                         ids=["repr-dict", "repr-list", "none"])
+def test_an_older_service_log_survives_dumpdata_and_loaddata(tmp_path, fmt, stored):
+    """A log written before 4.0 may hold a Python repr, or nothing; a restore keeps it exactly."""
+    log = ServiceLog.objects.create(
+        user=utils.create_user(),
+        service_event=sl_utils.create_service_event(),
+        log_type=CHANGED_RTSQA,
+        extra_info=stored,
+    )
+    backup = tmp_path / f"backup.{fmt}"
+    call_command("dumpdata", "service_log.servicelog", format=fmt, output=str(backup))
+    ServiceLog.objects.all().delete()
+
+    call_command("loaddata", str(backup), verbosity=0)
+
+    assert ServiceLog.objects.get(pk=log.pk).extra_info == stored
+    assert _stored_extra_info(log.pk) == stored
+
+
+def _stored_extra_info(pk):
+    """The column's text as the database holds it, before the field decodes it."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT extra_info FROM service_log_servicelog WHERE id = %s", [pk])
+        return cursor.fetchone()[0]
 
 
 class TestRelativeDates:
