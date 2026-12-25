@@ -162,7 +162,7 @@ LANGUAGE_COOKIE_AGE = 360 * 24 * 60 * 60  # 1 year
 # to load the internationalization machinery.
 USE_I18N = True
 # USE_L10N = True # depreciated in Django 4.0+, always on now
-LANGUAGES = [('en', 'English'), ('fr', 'Français'), ('fr-ca', 'Français (Canada)'), ('es', 'Español')]
+LANGUAGES = [('en', 'English'), ('fr', 'Français'), ('fr-ca', 'Français (Canada)'), ('es', 'Español'), ('zh-tw', '繁體中文（台灣）')]
 CONSTANT_PRECISION = 8
 DEFAULT_NUMBER_FORMAT = None
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
