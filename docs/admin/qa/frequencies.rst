@@ -72,14 +72,17 @@ due date forward to the next date on the list, and performing it before the QC
 Window leaves the due date unchanged. With no Start Interval, the due date is
 the first date on the list after the test list was performed, so QC done ahead
 of a date does not count for that date: set a Start Interval if QC done a few
-days early should count.
+days early should count. Keep the Start Interval shorter than the gap between
+your dates: if the QC Window for the next date is already open, one result
+counts for both dates and the next date is skipped.
 
 A test list that doesn't have a due date yet, for example because it has never
 been performed, works a little differently. There is no current due date to
 compare with, so performing it sets the due date to the next date on the list,
-even if it was performed within that date's QC Window. The one exception is the
-last date on the list when there is a Start Interval: performing the test list
-within its QC Window counts for that date.
+even if it was performed within that date's QC Window. When there is a Start
+Interval, reviewing that result then moves the due date on to the following
+date. The one exception is the last date on the list when there is a Start
+Interval: performing the test list within its QC Window counts for that date.
 
 Once the test list has been performed for the last date (or any time after it),
 there is no next date, so it no longer has a due date and won't be shown as due
@@ -87,8 +90,10 @@ or overdue. The same is true of a service event schedule that uses such a
 frequency. Remember to add more dates before you run out: adding them afterwards
 doesn't bring the due date back by itself. The next time the test list is
 performed, or its latest result is reviewed, it gets a due date again, and that
-can be a date you have already done if it was done early. Check the due date
-after adding dates to a frequency that has run out.
+can be a date you have already done if it was done early. After adding dates to
+a frequency that has run out, check the due date of each test list that uses it
+and, if it is blank or wrong, set it by hand where the
+:ref:`test list is assigned to the unit <qa_assign_to_unit>`.
 
 A frequency made only of exclusions, with no rules or dates to exclude them
 from, can't be saved.
