@@ -1,0 +1,1 @@
+* **Service log**: Loading service logs with `loaddata`, including restoring a `dumpdata` backup, no longer sends a notification email for every service log it loads, and no longer stops with *ServiceEvent matching query does not exist* when a log comes before its service event ([#941](https://github.com/qatrackplus/qatrackplus/pull/941)).

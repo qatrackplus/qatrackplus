@@ -1,6 +1,6 @@
 from django.contrib.admin.sites import AdminSite
 from django.contrib.auth.models import Group, User
-from django.core import mail
+from django.core import mail, serializers
 from django.test import TestCase
 from django_q.models import Schedule
 
@@ -9,7 +9,7 @@ from qatrack.notifications.models import (
     ServiceEventNotice,
     UnitGroup,
 )
-from qatrack.notifications.service_log import admin
+from qatrack.notifications.service_log import admin, handlers
 from qatrack.qa.tests import utils
 from qatrack.service_log import models
 from qatrack.service_log.tests import utils as sl_utils
@@ -70,6 +70,21 @@ class TestServiceLogEmails(TestCase):
         )
         assert len(mail.outbox) == 0
 
+    def test_fixture_save_of_existing_log_sends_nothing(self):
+        """A raw save sends nothing even when the event exists (a guard on a missing event alone would send)."""
+        se = sl_utils.create_service_event()
+        log = models.ServiceLog.objects.create(
+            user=self.user,
+            log_type=models.NEW_SERVICE_EVENT,
+            service_event=se,
+        )
+        assert len(mail.outbox) == 1
+        mail.outbox = []
+        # the same raw save that loaddata performs, with the service event present
+        for obj in serializers.deserialize('json', serializers.serialize('json', [log])):
+            obj.save()
+        assert len(mail.outbox) == 0
+
 
 class TestServiceLogAdmin(TestCase):
 
@@ -103,3 +118,36 @@ class TestServiceLogAdmin(TestCase):
             recipients=rg,
         )
         assert rg.name in self.admin.get_recipients(n)
+
+
+class TestServiceLogNoticeIsSkippedForFixtures(TestCase):
+    """`loaddata` (raw=True) of a log whose service event isn't loaded yet: no lookup, no email."""
+
+    def test_a_raw_save_sends_nothing(self):
+        """A fixture save of a log whose event is missing sends nothing; `TestServiceLogEmails.test_created` is the
+        ordinary save that still does."""
+        from django.db.models.signals import post_save
+
+        from qatrack.notifications.service_log.handlers import on_serviceevent_saved
+        from qatrack.service_log.models import ServiceLog
+
+        sent = []
+        original = handlers.send_email_to_users
+
+        def capture(*args, **kwargs):
+            sent.append(args)
+
+        handlers.send_email_to_users = capture
+        try:
+            # post_save as loaddata sends it: raw=True, and an instance whose
+            # related objects are deliberately not reachable.
+            on_serviceevent_saved(
+                sender=ServiceLog, instance=ServiceLog(pk=-1, service_event_id=-1),
+                created=True, raw=True,
+            )
+        finally:
+            handlers.send_email_to_users = original
+
+        assert sent == [], "a raw (fixture) save sent a notification"
+        assert post_save.has_listeners(ServiceLog), "sanity: the receiver is still registered"
+
