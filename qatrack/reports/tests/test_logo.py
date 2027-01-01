@@ -30,7 +30,7 @@ class TestLogoInReports(TestCase):
 
         # Should contain the visible logo image with correct attributes for HTML
         self.assertIn('alt="Organization Logo"', html_content, "Logo image should be present")
-        self.assertIn('class="logo logo-visible"', html_content, "Logo should be visible when include_logo=True")
+        self.assertIn('class="report-logo logo-visible"', html_content, "Logo should be visible when include_logo=True")
         self.assertIn('logo.png', html_content, "Logo should reference the correct image file")
         # Should use static path for HTML, not file:// path
         self.assertNotIn('file://', html_content, "Logo should not use file:// path in HTML")
@@ -45,7 +45,7 @@ class TestLogoInReports(TestCase):
 
         # Should contain the hidden logo image
         self.assertIn('alt="Organization Logo"', html_content, "Logo image should be present")
-        self.assertIn('class="logo logo-hidden"', html_content, "Logo should be hidden when include_logo=False")
+        self.assertIn('class="report-logo logo-hidden"', html_content, "Logo should be hidden when include_logo=False")
         self.assertIn('logo.png', html_content, "Logo should reference the correct image file")
 
     @override_settings(STATIC_ROOT='/test/static/root')
@@ -66,7 +66,7 @@ class TestLogoInReports(TestCase):
 
         # Should contain the visible logo image with file:// path for PDF
         self.assertIn('alt="Organization Logo"', html_content, "Logo image should be present")
-        self.assertIn('class="logo logo-visible"', html_content, "Logo should be visible when include_logo=True")
+        self.assertIn('class="report-logo logo-visible"', html_content, "Logo should be visible when include_logo=True")
         self.assertIn(
             file_uri('/test/static/root') + '/reports/img/logo.png', html_content,
             "Logo should use correct file:// path for PDF"
@@ -90,7 +90,7 @@ class TestLogoInReports(TestCase):
 
         # Should contain the hidden logo image
         self.assertIn('alt="Organization Logo"', html_content, "Logo image should be present")
-        self.assertIn('class="logo logo-hidden"', html_content, "Logo should be hidden when include_logo=False")
+        self.assertIn('class="report-logo logo-hidden"', html_content, "Logo should be hidden when include_logo=False")
         self.assertIn('file://', html_content, "Logo should use file:// path even when hidden")
 
     @override_settings(STATIC_ROOT='/test/static/root')
@@ -180,12 +180,12 @@ class TestLogoInReports(TestCase):
         # Test with logo visible
         context = {'include_logo': True, 'for_pdf': 0, 'report_title': 'Test'}
         rendered = template.render(context)
-        self.assertIn('class="logo logo-visible"', rendered, "Logo should have visible class when enabled")
+        self.assertIn('class="report-logo logo-visible"', rendered, "Logo should have visible class when enabled")
 
         # Test with logo hidden
         context = {'include_logo': False, 'for_pdf': 0, 'report_title': 'Test'}
         rendered = template.render(context)
-        self.assertIn('class="logo logo-hidden"', rendered, "Logo should have hidden class when disabled")
+        self.assertIn('class="report-logo logo-hidden"', rendered, "Logo should have hidden class when disabled")
 
     def test_multiple_report_types_logo_consistency(self):
         """Test that logo functionality works consistently across different report types."""
@@ -281,7 +281,8 @@ class TestLogoInReports(TestCase):
         # Check that CSS classes are defined
         self.assertIn('.logo-hidden', rendered, "logo-hidden class should be defined")
         self.assertIn('.logo-visible', rendered, "logo-visible class should be defined")
-        self.assertIn('.logo', rendered, "logo class should be defined")
+        self.assertRegex(rendered, r'\.report-logo\s*\{')
+        self.assertNotRegex(rendered, r'\.logo\s*\{')
 
         # Check CSS properties
         self.assertIn('opacity: 0', rendered, "Hidden logo should have opacity 0")

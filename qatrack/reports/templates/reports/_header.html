@@ -10,7 +10,7 @@
 .logo-visible {
   opacity: 1;
 }
-.logo {
+.report-logo {
   max-height: 60px;
   margin-top: 20px;
   transition: opacity 0.2s;
@@ -26,13 +26,13 @@
     {% if include_logo %}
       {% if for_pdf %}
         <!-- For PDF generation, a file:// URI both engines can fetch -->
-        <img src="{{ STATIC_ROOT|file_uri }}/reports/img/logo.png" alt="{% trans 'Organization Logo' %}" class="logo logo-visible"/>
+        <img src="{{ STATIC_ROOT|file_uri }}/reports/img/logo.png" alt="{% trans 'Organization Logo' %}" class="report-logo logo-visible"/>
       {% else %}
         <!-- For HTML rendering, use normal static path -->
-        <img src="{% static 'reports/img/logo.png' %}" alt="{% trans 'Organization Logo' %}" class="logo logo-visible"/>
+        <img src="{% static 'reports/img/logo.png' %}" alt="{% trans 'Organization Logo' %}" class="report-logo logo-visible"/>
       {% endif %}
     {% else %}
-      <img src="{% if for_pdf %}{{ STATIC_ROOT|file_uri }}/reports/img/logo.png{% else %}{% static 'reports/img/logo.png' %}{% endif %}" alt="{% trans 'Organization Logo' %}" class="logo logo-hidden"/>
+      <img src="{% if for_pdf %}{{ STATIC_ROOT|file_uri }}/reports/img/logo.png{% else %}{% static 'reports/img/logo.png' %}{% endif %}" alt="{% trans 'Organization Logo' %}" class="report-logo logo-hidden"/>
     {% endif %}
   </div>
 </div>
