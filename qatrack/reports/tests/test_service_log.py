@@ -1,3 +1,5 @@
+import datetime
+
 from django.core.files.base import ContentFile
 from django.test import TestCase
 from django.utils import timezone
@@ -10,6 +12,7 @@ from qatrack.reports import service_log as sl
 from qatrack.service_log import models
 from qatrack.service_log.tests import utils as sl_utils
 from qatrack.units.models import Site as USite
+from qatrack.units.models import UnitAvailableTime
 from qatrack.units.tests import utils as u_utils
 
 
@@ -308,6 +311,53 @@ class TestServiceTimesReport(TestCase):
         rep.report_format = "xlsx"
         context = rep.get_context()
         rep.to_table(context)
+
+    def test_custom_date_range(self):
+        """A custom range from the date picker builds the report (issue #850).
+
+        A named range like "Last 365 Days" stays a string after cleaning, but a
+        custom one becomes a (start, end) pair. The report used to hand that pair
+        to ``relative_dates``, which only understands names, so it crashed.
+        """
+        unit = utils.create_unit()
+        usa = sl_utils.create_unit_service_area(unit=unit)
+        inside = sl_utils.create_service_event(
+            unit_service_area=usa,
+            service_time=timezone.timedelta(hours=2),
+        )
+        inside.datetime_service = timezone.now().replace(year=2025, month=3, day=15, hour=12)
+        inside.save()
+        outside = sl_utils.create_service_event(
+            unit_service_area=usa,
+            service_time=timezone.timedelta(hours=5),
+        )
+        outside.datetime_service = timezone.now().replace(year=2025, month=6, day=15, hour=12)
+        outside.save()
+
+        # 8 hours every weekday from 1 Jan 2025: March 2025 has 21 weekdays, so 168 hours available.
+        unit.date_acceptance = datetime.date(2025, 1, 1)
+        unit.save()
+        weekday, weekend = timezone.timedelta(hours=8), timezone.timedelta(0)
+        UnitAvailableTime.objects.create(
+            unit=unit,
+            date_changed=datetime.date(2025, 1, 1),
+            hours_sunday=weekend,
+            hours_monday=weekday,
+            hours_tuesday=weekday,
+            hours_wednesday=weekday,
+            hours_thursday=weekday,
+            hours_friday=weekday,
+            hours_saturday=weekend,
+        )
+
+        rep = sl.ServiceTimesReport(report_opts={'datetime_service': '01 Mar 2025 - 31 Mar 2025'})
+        assert rep.filter_set.form.is_valid(), rep.filter_set.form.errors
+        context = rep.get_context()
+
+        rows = [row for _site, site_rows in context['sites_data'] for row in site_rows]
+        assert [r['n_service_events'] for r in rows if r['unit'] == unit.name] == [1]
+        assert [r['service_time'] for r in rows if r['unit'] == unit.name] == ['02:00']
+        assert [r['available_time'] for r in rows if r['unit'] == unit.name] == ['168:00']
 
 
 class TestDueDateReport(TestCase):

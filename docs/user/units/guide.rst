@@ -9,7 +9,9 @@ Your site administrator :ref:`should have set up the nominal available time
 available time due to holidays or other events. To ensure your uptime/downtime
 is tracked accurately, you need to record these exceptions in QATrack+. To do
 this, navigate to the `Unit Available Times` menu option in the right hand
-drawer menu (hover pointer over your username in the top right).
+drawer menu (hover pointer over your username in the top right). The option
+appears for anyone with the *Can change Unit Available Time* permission; if you
+don't see it, ask your site administrator to give you that permission.
 
 .. figure:: images/available_time_menu.png
    :alt: Unit available time menu

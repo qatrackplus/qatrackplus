@@ -71,9 +71,14 @@ class ServiceTimesReport(ServiceEventReportMixin, BaseReport):
             len(service_areas) == len(all_service_areas) and len(service_types) == len(all_service_types)
         )
 
-        start_date, end_date = relative_dates(
-            self.filter_set.form.cleaned_data.get('datetime_service', 'Last 365 Days')
-        ).range()
+        date_range = self.filter_set.form.cleaned_data.get('datetime_service') or 'Last 365 Days'
+        if isinstance(date_range, str):
+            start_date, end_date = relative_dates(date_range).range()
+        else:
+            # A custom range from the date picker arrives already cleaned into
+            # a (start, end) pair by RelativeDateRangeField; only named ranges
+            # like "Last 365 Days" need relative_dates to work them out.
+            start_date, end_date = date_range
 
         sites_data = []
 
