@@ -343,3 +343,49 @@ class TestReportInterface(BaseQATests):
         )
         assert models.ReportSchedule.objects.count() == 0
 
+    def test_set_schedule_straight_after_clear(self):
+        """Clear a schedule, then set one in the same dialog: the Set posted an empty report id and answered 500."""
+
+        sr = models.SavedReport.objects.create(
+            report_type=qc.TestListInstanceSummaryReport.report_type,
+            report_format="pdf",
+            title="title",
+            filters={'work_completed': report_filter_range()},
+            created_by=self.user,
+            modified_by=self.user,
+        )
+        models.ReportSchedule.objects.create(
+            report=sr,
+            time="00:00:00",
+            schedule="RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE",
+            created_by=self.user,
+            modified_by=self.user,
+        )
+        self.driver.refresh()
+        self.wait.until(
+            e_c.presence_of_element_located((By.ID, 'report-id-%s' % sr.pk)),
+            "the saved report to appear in the report list",
+        )
+        self.click('report-id-%s-schedule' % sr.pk)
+        self.wait_for_modal('schedule-modal')
+
+        self.click("clear-schedule")
+        self.wait.until(
+            e_c.text_to_be_present_in_element((By.ID, 'schedule-message'), "Schedule cleared"),
+            "the cleared message",
+        )
+
+        self.select_by_index('id_schedule-time', 1)
+        self.send_keys("id_schedule-emails", "a@b.com")
+        self.wait.until(
+            e_c.presence_of_element_located((By.CLASS_NAME, 'add-date')),
+            "the recurrence widget's add-date control to render",
+        )
+        self.driver.find_element(By.CLASS_NAME, "add-date").click()
+        self.click("schedule")
+        self.wait.until(
+            e_c.text_to_be_present_in_element((By.ID, 'schedule-message'), "Schedule updated"),
+            "the updated message (a server error shows 'Server error' instead)",
+        )
+        assert models.ReportSchedule.objects.filter(report=sr).exists()
+
