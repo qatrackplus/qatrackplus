@@ -1114,7 +1114,7 @@ class ServiceEventsByUnitList(ServiceEventsBaseList):
         return qs.filter(unit_service_area__unit__number=self.kwargs['unit_number'])
 
     def get_next(self):
-        return reverse('sl_list_by_unit', kwargs={'unit__number': self.kwargs['unit_number']})
+        return reverse('sl_list_by_unit', kwargs={'unit_number': self.kwargs['unit_number']})
 
 
 class ReturnToServiceQABaseList(BaseListableView):
