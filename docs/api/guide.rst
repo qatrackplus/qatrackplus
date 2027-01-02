@@ -386,6 +386,28 @@ A few things to note:
     }
 
 * You don't need to submit data for `sum_of_two` since it is a composite test and calculated automatically.
+* When `in_progress` is `True` you may leave tests out, or send them with a
+  blank value (`None` or `""`), just as you can leave them empty when saving In
+  Progress in the browser. They are saved as blank, not skipped, and you fill
+  them in later by editing the test list instance. When you complete it (an
+  edit with `in_progress` set to `False`), numeric, Boolean and upload tests
+  need a value or `'skipped': True` again. String, multiple choice and date
+  values are not checked, so remember to send them.
+* An upload test can be skipped without sending a file
+  (`{'skipped': True}`). A file you send for an upload test when editing
+  replaces the file saved earlier, along with its analysis.
+* A Boolean test sent with a blank value (`None`) is refused unless the test
+  list is In Progress. Editing a completed test list instance that holds a
+  blank Boolean test is refused too, until you send that test a value or
+  `'skipped': True`.
+* Which composite test errors are returned while an input is blank is
+  described in :ref:`qa_composite_blank_inputs`.
+* If a composite test's calculation procedure fails, the request is refused
+  and the error is returned, unless the composite test is waiting on a blank or
+  skipped input and you marked it as skipped (or the test list is In
+  Progress).
+* When you edit a test list instance, a test you skipped earlier stays skipped
+  (and keeps its comment) unless you send it again.
 * The `url` key contains the hyperlink where you can view the completed TestListInstance online.
 
 Performing A Test List Cycle
@@ -396,6 +418,12 @@ upload data.  The `day` key is a 0-indexed integer indicating which day of the
 test list cycle you want to perform (e.g. if you want to perform day 1, you
 would use `'day': 0`, and if you want to perform day 2, you would use `'day':
 1`).
+
+Composite and upload tests see the day the way people do, though:
+`META["cycle_day"]` is 1-based, exactly as it is when the test list is
+performed in the browser. A request with `'day': 0` gives their calculation
+procedures `META["cycle_day"] == 1`. (Before QATrack+ 4.1, tests performed
+through the API were given the 0-based value instead.)
 
 Example data to perform day 2 of a test list cycle would look something like:
 

@@ -505,6 +505,47 @@ resolution <http://en.wikipedia.org/wiki/Topological_sorting>`__ system
 and it is therefore safe to create composite values that depend on other
 composite values as they will be calculated in the correct order.
 
+.. _qa_composite_blank_inputs:
+
+Errors while some inputs are still blank
+----------------------------------------
+
+While someone is part-way through a test list, a composite test is calculated
+with some of its inputs still blank. A blank input reaches your procedure as
+``None`` (or as ``""`` for a string test), so the procedure will usually fail.
+QATrack+ does not show that as an error. It shows an error straight away only
+when the blank input is not the cause, so that a mistake in the procedure is
+visible before every input has been filled in.
+
+These are treated as caused by the blank input, and stay hidden until every
+input has a value:
+
+* using the blank value as a number, string, list or date (``test1 + 1``,
+  ``math.sqrt(test1)``, ``test1.year``, ``float(string_test)``);
+* looking the blank value up in a dictionary (``factors[energy]``);
+* checking it with ``numpy.isnan`` or ``numpy.isfinite``;
+* a failed ``assert``, for example ``assert test1 is not None``;
+* a procedure that finishes without setting ``result``, for example because of
+  ``if test1 is not None:``;
+* a result of NaN or infinity;
+* using another composite test that has no value yet.
+
+Anything else is shown while inputs are blank: a syntax error, a misspelled
+name, a failed import, a ``ZeroDivisionError``, a missing dictionary key, an
+error you ``raise`` yourself, and so on.
+
+A procedure that fails in some other way only because an input is blank, for
+example ``string_test.split(',')[1]``, will show "Failed" until that input is
+filled in. If that happens, guard the calculation so that it sets no result
+while the input is missing:
+
+.. code-block:: python
+
+    if string_test:
+        result = float(string_test.split(',')[1])
+
+Once every input has a value, every error is shown.
+
 A note about division for people familiar with Python
 -----------------------------------------------------
 

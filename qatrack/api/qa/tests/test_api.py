@@ -873,6 +873,388 @@ class TestTestListInstanceAPI(APITestCase):
         self.client.patch(resp.data['url'], new_data)
         assert not models.TestListInstance.objects.all().first().in_progress
 
+    # In Progress with blank tests (#661). The web form saves an In Progress
+    # test list with blank tests as blank (not skipped) values, and so should
+    # the API. Completing it later must still need every value.
+
+    def test_in_progress_missing_test(self):
+        self.data['in_progress'] = True
+        self.data['tests'].pop("test1")
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        assert models.TestListInstance.objects.get().in_progress
+        ti = models.TestInstance.objects.get(unit_test_info__test=self.t1)
+        assert ti.value is None
+        assert not ti.skipped
+        assert ti.pass_fail == models.NOT_DONE
+
+    def test_in_progress_blank_values(self):
+        utils.create_test_list_membership(self.test_list, self.tdate, order=10)
+        utils.create_test_list_membership(self.test_list, self.tdatetime, order=11)
+        self.data['in_progress'] = True
+        self.data['tests']['test1'] = {'value': None, 'comment': "to do"}
+        self.data['tests']['test3'] = {'value': ""}
+        self.data['tests']['test4'] = {'value': None}
+        self.data['tests']['test5'] = {'value': ""}
+        self.data['tests']['testdate'] = {'value': ""}
+        self.data['tests']['testdatetime'] = {'value': None}
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+
+        t1 = models.TestInstance.objects.get(unit_test_info__test=self.t1)
+        assert t1.value is None and not t1.skipped and t1.comment == "to do"
+        for t in (self.t3, self.t5):
+            ti = models.TestInstance.objects.get(unit_test_info__test=t)
+            assert ti.string_value == "" and not ti.skipped
+        t4 = models.TestInstance.objects.get(unit_test_info__test=self.t4)
+        assert t4.value is None and not t4.skipped
+        tdate = models.TestInstance.objects.get(unit_test_info__test=self.tdate)
+        assert tdate.date_value is None and not tdate.skipped
+        tdatetime = models.TestInstance.objects.get(unit_test_info__test=self.tdatetime)
+        assert tdatetime.datetime_value is None and not tdatetime.skipped
+        # the values that were provided are still saved
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t2).value == 2
+
+    def test_in_progress_blank_string_reaches_composite_as_empty_string(self):
+        # the browser gives a procedure "" for a blank string test, not None,
+        # so the result must not change when the test list is completed
+        utils.create_test_list_membership(self.test_list, self.tsc)
+        self.data['in_progress'] = True
+        for blank in ({'value': ""}, None):
+            models.TestListInstance.objects.all().delete()
+            if blank is None:
+                self.data['tests'].pop('test3')
+            else:
+                self.data['tests']['test3'] = blank
+            response = self.client.post(self.create_url, self.data)
+            assert response.status_code == status.HTTP_201_CREATED, response.content
+            assert models.TestInstance.objects.get(unit_test_info__test=self.tsc).string_value == "hello "
+
+        done = self.client.patch(response.data['url'], {'in_progress': False})
+        assert done.status_code == status.HTTP_200_OK, done.content
+        assert models.TestInstance.objects.get(unit_test_info__test=self.tsc).string_value == "hello "
+
+    def test_in_progress_composite_with_blank_dependency(self):
+        utils.create_test_list_membership(self.test_list, self.tc)
+        self.data['in_progress'] = True
+        self.data['tests'].pop("test1")
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        tic = models.TestInstance.objects.get(unit_test_info__test=self.tc)
+        assert tic.value is None
+        assert not tic.skipped
+
+    # procedures that fail on a blank input in ways the #570 rule shows as errors
+    FAILS_ON_BLANK = [
+        "assert test1 is not None, 'enter test1'\nresult = test1 + test2",
+        "result = test2 / (test1 or 0)",
+        "if test1 is None:\n    raise ValueError('test1 is required')\nresult = test1 + test2",
+    ]
+
+    def test_in_progress_composite_failing_on_blank_dependency(self):
+        """An In Progress save isn't refused because a composite can't cope with a blank input"""
+        utils.create_test_list_membership(self.test_list, self.tc)
+        self.data['in_progress'] = True
+        self.data['tests'].pop("test1")
+        for procedure in self.FAILS_ON_BLANK:
+            self.tc.calculation_procedure = procedure
+            self.tc.save()
+            response = self.client.post(self.create_url, self.data)
+            assert response.status_code == status.HTTP_201_CREATED, (procedure, response.content)
+            tic = models.TestInstance.objects.filter(unit_test_info__test=self.tc).latest("pk")
+            assert tic.value is None
+            assert not tic.skipped
+
+    def test_skipped_composite_failing_on_skipped_dependency(self):
+        """Skipping an input and the composite that needs it is accepted, as it always was"""
+        utils.create_test_list_membership(self.test_list, self.tc)
+        self.data['tests']['test1'] = {'skipped': True}
+        self.data['tests']['testc'] = {'skipped': True}
+        for procedure in self.FAILS_ON_BLANK:
+            self.tc.calculation_procedure = procedure
+            self.tc.save()
+            response = self.client.post(self.create_url, self.data)
+            assert response.status_code == status.HTTP_201_CREATED, (procedure, response.content)
+            tic = models.TestInstance.objects.filter(unit_test_info__test=self.tc).latest("pk")
+            assert tic.value is None
+            assert tic.skipped
+
+    def test_unskipped_composite_error_with_skipped_dependency_is_returned(self):
+        """A composite that isn't skipped gets its real error back, not a hint to skip it (#570)"""
+        utils.create_test_list_membership(self.test_list, self.tc)
+        self.tc.calculation_procedure = "result = test1 + tset2"
+        self.tc.save()
+        self.data['tests']['test1'] = {'skipped': True}
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "tset2" in response.json()['non_field_errors'][0]
+        assert not models.TestListInstance.objects.exists()
+
+    def test_composite_error_without_blank_dependency_still_refused_in_progress(self):
+        utils.create_test_list_membership(self.test_list, self.tc)
+        self.tc.calculation_procedure = "result = test1 + tset2"
+        self.tc.save()
+        self.data['in_progress'] = True
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "tset2" in response.json()['non_field_errors'][0]
+
+    def test_in_progress_composite_value_still_refused(self):
+        """
+        A value sent for a composite test is refused whether or not the
+        test list is In Progress, even when the composite can't be calculated
+        yet: it must not be quietly dropped.
+        """
+        utils.create_test_list_membership(self.test_list, self.tc)
+        self.data['in_progress'] = True
+        self.data['tests'].pop("test1")
+        self.data['tests']['testc'] = {'value': 5}
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "calculated automatically" in response.json()['non_field_errors'][0]
+        assert not models.TestListInstance.objects.exists()
+
+    def test_in_progress_blank_upload(self):
+        upload = utils.create_test(name="file_upload", test_type=models.UPLOAD)
+        upload.calculation_procedure = "import json; result=json.load(FILE)"
+        upload.save()
+        utils.create_test_list_membership(self.test_list, upload)
+        self.data['in_progress'] = True
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        tiu = models.TestInstance.objects.get(unit_test_info__test=upload)
+        assert tiu.attachment_set.count() == 0
+        assert not tiu.skipped
+
+        # completing it without the file is refused, not a server error
+        edit_resp = self.client.patch(response.data['url'], {'in_progress': False})
+        assert edit_resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert models.TestListInstance.objects.get().in_progress
+
+    def test_in_progress_blank_upload_filled_in_later(self):
+        """A file sent in a later edit is saved: its analysis, and the file itself"""
+        self.tsc.calculation_procedure = "result = file_upload['baz']['baz1']"
+        self.tsc.save()
+        utils.create_test_list_membership(self.test_list, self.tsc)
+        upload = utils.create_test(name="file_upload", test_type=models.UPLOAD)
+        upload.calculation_procedure = "import json; result=json.load(FILE)"
+        upload.save()
+        utils.create_test_list_membership(self.test_list, upload)
+
+        self.data['in_progress'] = True
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+
+        content = {"baz": {"baz1": "test"}}
+        new_data = {
+            'tests': {
+                'file_upload': {
+                    'value': base64.b64encode(json.dumps(content).encode()).decode(),
+                    'filename': "tmp.json",
+                },
+            },
+        }
+        edit_resp = self.client.patch(response.data['url'], new_data)
+        assert edit_resp.status_code == status.HTTP_200_OK, edit_resp.content
+
+        tiu = models.TestInstance.objects.get(unit_test_info__test=upload)
+        assert tiu.attachment_set.count() == 1
+        attachment = tiu.get_value()
+        assert attachment.finalized
+        assert tiu.string_value == str(attachment.pk)
+        assert tiu.json_value == content
+        assert models.TestInstance.objects.get(unit_test_info__test=self.tsc).string_value == "test"
+
+        # so the test list can now be completed without sending the file again
+        edit_resp = self.client.patch(response.data['url'], {'in_progress': False})
+        assert edit_resp.status_code == status.HTTP_200_OK, edit_resp.content
+        assert not models.TestListInstance.objects.get().in_progress
+        tiu.refresh_from_db()
+        assert tiu.attachment_set.count() == 1
+        assert tiu.get_value().pk == attachment.pk
+        assert tiu.json_value == content
+
+    def test_edit_replaces_file_upload(self):
+        """Sending a new file for an upload test replaces the saved file and its analysis"""
+        self.tsc.calculation_procedure = "result = file_upload['baz']['baz1']"
+        self.tsc.save()
+        utils.create_test_list_membership(self.test_list, self.tsc)
+        upload = utils.create_test(name="file_upload", test_type=models.UPLOAD)
+        upload.calculation_procedure = "import json; result=json.load(FILE)"
+        upload.save()
+        utils.create_test_list_membership(self.test_list, upload)
+
+        def upload_of(content):
+            return {'value': base64.b64encode(json.dumps(content).encode()).decode(), 'filename': "tmp.json"}
+
+        self.data['tests']['file_upload'] = upload_of({"baz": {"baz1": "first"}})
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+
+        second = {"baz": {"baz1": "second"}}
+        edit_resp = self.client.patch(response.data['url'], {'tests': {'file_upload': upload_of(second)}})
+        assert edit_resp.status_code == status.HTTP_200_OK, edit_resp.content
+
+        tiu = models.TestInstance.objects.get(unit_test_info__test=upload)
+        assert tiu.attachment_set.count() == 1
+        attachment = tiu.get_value()
+        assert json.loads(attachment.attachment.read()) == second
+        assert tiu.string_value == str(attachment.pk)
+        assert tiu.json_value == second
+        assert models.TestInstance.objects.get(unit_test_info__test=self.tsc).string_value == "second"
+
+    def test_in_progress_empty_string_for_number_and_boolean(self):
+        """A number or Boolean sent as "" is a blank while In Progress, as None is"""
+        self.data['in_progress'] = True
+        self.data['tests']['test1'] = {'value': ""}
+        self.data['tests']['test4'] = {'value': ""}
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        for t in (self.t1, self.t4):
+            ti = models.TestInstance.objects.get(unit_test_info__test=t)
+            assert ti.value is None and not ti.skipped
+
+    def test_edit_in_progress_clears_values(self):
+        """Blanking a string, multiple choice or date test in an edit clears the saved value"""
+        utils.create_test_list_membership(self.test_list, self.tdate, order=10)
+        self.data['in_progress'] = True
+        self.data['tests']['testdate'] = {'value': '2019-11-11'}
+        resp = self.client.post(self.create_url, self.data)
+        assert resp.status_code == status.HTTP_201_CREATED, resp.content
+
+        blanks = {'test3': {'value': ""}, 'test5': {'value': None}, 'testdate': {'value': ""}}
+        edit_resp = self.client.patch(resp.data['url'], {'tests': blanks})
+        assert edit_resp.status_code == status.HTTP_200_OK, edit_resp.content
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t3).string_value == ""
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t5).string_value == ""
+        assert models.TestInstance.objects.get(unit_test_info__test=self.tdate).date_value is None
+
+    def test_empty_string_for_number_is_wrong_value_type(self):
+        """A number sent as "" when not In Progress gets the usual error, not a composite's"""
+        utils.create_test_list_membership(self.test_list, self.tc)
+        self.data['tests']['test1'] = {'value': ""}
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        error = response.json()['non_field_errors'][0]
+        assert "Wrong value type" in error
+        assert "TypeError" not in error
+
+    def test_in_progress_still_checks_provided_values(self):
+        """A value that is provided must still be the right type"""
+        self.data['in_progress'] = True
+        self.data['tests']['test1'] = {'value': "not a number"}
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Wrong value type" in response.json()['non_field_errors'][0]
+
+    def test_not_in_progress_missing_test_still_fails(self):
+        self.data['tests'].pop("test1")
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Missing data for tests: test1" in response.json()['non_field_errors'][0]
+
+    def test_not_in_progress_blank_value_still_fails(self):
+        self.data['tests']['test1'] = {'value': None}
+        response = self.client.post(self.create_url, self.data)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Wrong value type (number/string) for tests: test1" in response.json()['non_field_errors'][0]
+
+    def test_complete_in_progress_requires_blank_values(self):
+        self.data['in_progress'] = True
+        self.data['tests'].pop("test1")
+        resp = self.client.post(self.create_url, self.data)
+        assert resp.status_code == status.HTTP_201_CREATED, resp.content
+
+        edit_resp = self.client.patch(resp.data['url'], {'in_progress': False})
+        assert edit_resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert models.TestListInstance.objects.get().in_progress
+
+        edit_resp = self.client.patch(resp.data['url'], {'in_progress': False, 'tests': {'test1': {'value': 7}}})
+        assert edit_resp.status_code == status.HTTP_200_OK, edit_resp.content
+        assert not models.TestListInstance.objects.get().in_progress
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t1).value == 7
+
+    def test_blank_boolean_refused_on_create(self):
+        """A test list that isn't In Progress needs every Boolean answered or skipped"""
+        for with_reference in (False, True):
+            if with_reference:
+                # this used to crash the pass/fail calculation (500)
+                uti = models.UnitTestInfo.objects.get(test=self.t4, unit=self.unit)
+                uti.reference = utils.create_reference(value=1, ref_type=models.BOOLEAN)
+                uti.save()
+            self.data['tests']['test4'] = {'value': None}
+            resp = self.client.post(self.create_url, self.data)
+            assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+            assert "test4" in str(resp.data)
+            assert models.TestListInstance.objects.count() == 0
+
+        self.data['tests']['test4'] = {'skipped': True}
+        resp = self.client.post(self.create_url, self.data)
+        assert resp.status_code == status.HTTP_201_CREATED, resp.content
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t4).skipped
+
+    def test_complete_in_progress_blank_boolean_is_not_no(self):
+        """
+        A Boolean left blank while In Progress must not turn into "No" when
+        the test list is completed without it. Completing is refused until
+        the Boolean is answered or skipped, and the test stays blank rather
+        than gaining an answer nobody gave.
+        """
+        self.data['in_progress'] = True
+        self.data['tests'].pop("test4")
+        resp = self.client.post(self.create_url, self.data)
+        assert resp.status_code == status.HTTP_201_CREATED, resp.content
+
+        complete_resp = self.client.patch(resp.data['url'], {'in_progress': False})
+        assert complete_resp.status_code == status.HTTP_400_BAD_REQUEST, complete_resp.content
+        assert "test4" in str(complete_resp.data)
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t4).value is None
+        assert models.TestListInstance.objects.get().in_progress
+
+        complete_resp = self.client.patch(resp.data['url'], {'in_progress': False, 'tests': {'test4': {'value': True}}})
+        assert complete_resp.status_code == status.HTTP_200_OK, complete_resp.content
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t4).value == 1
+
+    def test_complete_in_progress_blank_boolean_with_reference(self):
+        """A blank Boolean with a reference used to crash the pass/fail calculation"""
+        uti = models.UnitTestInfo.objects.get(test=self.t4, unit=self.unit)
+        uti.reference = utils.create_reference(value=1, ref_type=models.BOOLEAN)
+        uti.save()
+        self.data['in_progress'] = True
+        self.data['tests'].pop("test4")
+        resp = self.client.post(self.create_url, self.data)
+        assert resp.status_code == status.HTTP_201_CREATED, resp.content
+
+        complete_resp = self.client.patch(resp.data['url'], {'in_progress': False})
+        assert complete_resp.status_code == status.HTTP_400_BAD_REQUEST, complete_resp.content
+        assert models.TestListInstance.objects.get().in_progress
+
+    def test_edit_in_progress_keeps_skipped(self):
+        """A skipped test the edit doesn't resend stays skipped, with its comment"""
+        self.data['in_progress'] = True
+        self.data['tests']['test1'] = {'skipped': True, 'comment': 'beam off'}
+        resp = self.client.post(self.create_url, self.data)
+        assert resp.status_code == status.HTTP_201_CREATED, resp.content
+
+        edit_resp = self.client.patch(resp.data['url'], {'tests': {'test2': {'value': 9}}})
+        assert edit_resp.status_code == status.HTTP_200_OK, edit_resp.content
+        ti = models.TestInstance.objects.get(unit_test_info__test=self.t1)
+        assert ti.skipped
+        assert ti.comment == 'beam off'
+
+    def test_edit_in_progress_keeps_blanks(self):
+        self.data['in_progress'] = True
+        self.data['tests'].pop("test1")
+        self.data['tests'].pop("test4")
+        resp = self.client.post(self.create_url, self.data)
+        assert resp.status_code == status.HTTP_201_CREATED, resp.content
+
+        edit_resp = self.client.patch(resp.data['url'], {'in_progress': True, 'tests': {'test2': {'value': 9}}})
+        assert edit_resp.status_code == status.HTTP_200_OK, edit_resp.content
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t2).value == 9
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t1).value is None
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t4).value is None
+
     def test_complete_unscheduled(self):
         self.data['include_for_scheduling'] = True
         resp = self.client.post(self.create_url, self.data)
@@ -987,14 +1369,15 @@ class TestTestListInstanceAPI(APITestCase):
         }
         resp = self.client.post(self.create_url, self.data)
         tiu = models.TestInstance.objects.get(unit_test_info__test=upload)
-        assert tiu.attachment_set.count() == 1
+        original = tiu.attachment_set.get()
         new_data = {'tests': {'test1': {'value': 99}}}
         edit_resp = self.client.patch(resp.data['url'], new_data)
         assert edit_resp.status_code == 200
         tic = models.TestInstance.objects.get(unit_test_info__test=self.tsc)
         assert tic.string_value == "edited content"
+        # an edit that doesn't send the file again keeps the original file
         tiu.refresh_from_db()
-        assert tiu.attachment_set.count() == 1
+        assert tiu.attachment_set.get() == original
 
     def test_edit_with_file_upload_and_user_attached(self):
         """
@@ -1146,3 +1529,202 @@ class TestPerformTestListCycleAPI(APITestCase):
         self.day1_data['day'] = -1
         response = self.client.post(self.create_url, self.day1_data)
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def _add_cycle_day_composite(self, test_list, name):
+        tc = utils.create_test(name=name, test_type=models.COMPOSITE)
+        tc.calculation_procedure = 'result = META["cycle_day"]'
+        tc.save()
+        utils.create_test_list_membership(test_list, tc)
+        return tc
+
+    def test_composite_cycle_day_is_one_based(self):
+        """
+        META["cycle_day"] must match what the browser gives a composite test,
+        which is 1-based (#808). The API's own 'day' key stays 0-based.
+        """
+        tc1 = self._add_cycle_day_composite(self.test_list1, "cycleday1")
+        tc2 = self._add_cycle_day_composite(self.test_list2, "cycleday2")
+
+        response = self.client.post(self.create_url, self.day1_data)
+        assert response.status_code == status.HTTP_201_CREATED
+        assert models.TestInstance.objects.get(unit_test_info__test=tc1).value == 1
+
+        response = self.client.post(self.create_url, self.day2_data)
+        assert response.status_code == status.HTTP_201_CREATED
+        assert models.TestInstance.objects.get(unit_test_info__test=tc2).value == 2
+
+    def test_composite_cycle_day_is_one_based_on_edit(self):
+        """Editing a cycle's test list instance recalculates with the same 1-based day (#808)"""
+        tc2 = self._add_cycle_day_composite(self.test_list2, "cycleday2")
+        response = self.client.post(self.create_url, self.day2_data)
+        assert response.status_code == status.HTTP_201_CREATED
+        edit_resp = self.client.patch(response.data['url'], {'tests': {'test2': {'value': 5}}})
+        assert edit_resp.status_code == status.HTTP_200_OK
+        assert models.TestInstance.objects.get(unit_test_info__test=tc2).value == 2
+
+
+class TestSkippedUploadAPI(APITestCase):
+    """An upload test that is skipped has no file to process (#661)"""
+
+    def setUp(self):
+        self.unit = utils.create_unit()
+        self.test_list = utils.create_test_list("test list")
+        self.t1 = utils.create_test(name="test1")
+        self.upload = utils.create_test(name="file_upload", test_type=models.UPLOAD)
+        self.upload.calculation_procedure = "import json; result=json.load(FILE)"
+        self.upload.save()
+        for order, t in enumerate([self.t1, self.upload]):
+            utils.create_test_list_membership(self.test_list, t, order=order)
+
+        frequency = utils.create_frequency(name="daily")
+        self.utc = utils.create_unit_test_collection(
+            test_collection=self.test_list, unit=self.unit, frequency=frequency
+        )
+        self.create_url = reverse('testlistinstance-list')
+        self.utc_url = reverse("unittestcollection-detail", kwargs={'pk': self.utc.pk})
+        upload_data = json.dumps({"foo": 1.2}).encode()
+        self.data = {
+            'unit_test_collection': self.utc_url,
+            'work_completed': '2019-07-25 10:49:47',
+            'work_started': '2019-07-25 10:49:00',
+            'tests': {
+                'test1': {'value': 1},
+                'file_upload': {'value': base64.b64encode(upload_data), 'filename': "tmp.json"},
+            },
+        }
+        self.client.login(username="user", password="password")
+        self.status = utils.create_status()
+
+    def tearDown(self):
+        for a in Attachment.objects.all():
+            if os.path.isfile(a.attachment.path):
+                a.attachment.close()
+                os.remove(a.attachment.path)
+
+    def upload_ti(self):
+        return models.TestInstance.objects.get(unit_test_info__test=self.upload)
+
+    def make_instance(self, skipped, in_progress=False):
+        """
+        An instance whose upload test has no file, as the browser saves it
+        when the upload is skipped (skipped=True) or left blank while In
+        Progress (skipped=False).
+        """
+        resp = self.client.post(self.create_url, self.data)
+        assert resp.status_code == status.HTTP_201_CREATED, resp.content
+        ti = self.upload_ti()
+        for a in ti.attachment_set.all():
+            if os.path.isfile(a.attachment.path):
+                os.remove(a.attachment.path)
+            a.delete()
+        ti.skipped = skipped
+        ti.value = None
+        ti.string_value = ""
+        ti.json_value = ""
+        ti.comment = "no film today" if skipped else ""
+        ti.save()
+        models.TestListInstance.objects.update(in_progress=in_progress)
+        return resp.data['url']
+
+    def test_unrelated_edit_keeps_skipped_upload(self):
+        """Edit another test, don't resend the skipped upload"""
+        url = self.make_instance(skipped=True)
+        edit_resp = self.client.patch(url, {'tests': {'test1': {'value': 99}}})
+        assert edit_resp.status_code == status.HTTP_200_OK, edit_resp.content
+        ti = self.upload_ti()
+        assert ti.skipped
+        assert ti.comment == "no film today"
+        assert ti.attachment_set.count() == 0
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t1).value == 99
+
+    def test_unrelated_edit_keeps_skipped_upload_in_progress(self):
+        url = self.make_instance(skipped=True, in_progress=True)
+        edit_resp = self.client.patch(url, {'tests': {'test1': {'value': 99}}})
+        assert edit_resp.status_code == status.HTTP_200_OK, edit_resp.content
+        assert self.upload_ti().skipped
+
+    def test_complete_blank_upload_by_skipping(self):
+        """Complete an In Progress instance by skipping the blank upload"""
+        url = self.make_instance(skipped=False, in_progress=True)
+        edit_resp = self.client.patch(url, {'in_progress': False, 'tests': {'file_upload': {'skipped': True}}})
+        assert edit_resp.status_code == status.HTTP_200_OK, edit_resp.content
+        ti = self.upload_ti()
+        assert ti.skipped
+        assert ti.attachment_set.count() == 0
+        assert not models.TestListInstance.objects.get().in_progress
+
+    def test_skip_blank_upload_while_in_progress(self):
+        url = self.make_instance(skipped=False, in_progress=True)
+        edit_resp = self.client.patch(url, {'tests': {'file_upload': {'skipped': True}}})
+        assert edit_resp.status_code == status.HTTP_200_OK, edit_resp.content
+        assert self.upload_ti().skipped
+
+    def test_create_with_skipped_upload(self):
+        """Same root cause on create: an upload can't be skipped in a POST either"""
+        self.data['tests']['file_upload'] = {'skipped': True}
+        resp = self.client.post(self.create_url, self.data)
+        assert resp.status_code == status.HTTP_201_CREATED, resp.content
+        ti = self.upload_ti()
+        assert ti.skipped
+        assert ti.attachment_set.count() == 0
+
+    def test_api_only_blank_upload_then_skip_then_unrelated_edit(self):
+        """Every step through the API: blank while In Progress, skip to complete, then edit another test"""
+        self.data['in_progress'] = True
+        self.data['tests'].pop('file_upload')
+        resp = self.client.post(self.create_url, self.data)
+        assert resp.status_code == status.HTTP_201_CREATED, resp.content
+        url = resp.data['url']
+
+        skip = {'in_progress': False, 'tests': {'file_upload': {'skipped': True, 'comment': 'no film today'}}}
+        edit_resp = self.client.patch(url, skip)
+        assert edit_resp.status_code == status.HTTP_200_OK, edit_resp.content
+        ti = self.upload_ti()
+        assert ti.skipped and ti.comment == 'no film today'
+        assert not models.TestListInstance.objects.get().in_progress
+
+        edit_resp = self.client.patch(url, {'tests': {'test1': {'value': 99}}})
+        assert edit_resp.status_code == status.HTTP_200_OK, edit_resp.content
+        ti = self.upload_ti()
+        assert ti.skipped and ti.comment == 'no film today'
+        assert ti.attachment_set.count() == 0
+        assert models.TestInstance.objects.get(unit_test_info__test=self.t1).value == 99
+
+    def test_skipped_upload_feeding_composite(self):
+        """A composite that reads the skipped upload is saved when it is skipped too"""
+        tsc = utils.create_test(name="testsc", test_type=models.STRING_COMPOSITE)
+        tsc.calculation_procedure = "result = file_upload['foo']"
+        tsc.save()
+        utils.create_test_list_membership(self.test_list, tsc, order=5)
+
+        self.data['tests']['file_upload'] = {'skipped': True}
+        self.data['tests']['testsc'] = {'skipped': True}
+        resp = self.client.post(self.create_url, self.data)
+        assert resp.status_code == status.HTTP_201_CREATED, resp.content
+        assert self.upload_ti().skipped
+        assert models.TestInstance.objects.get(unit_test_info__test=tsc).skipped
+
+        edit_resp = self.client.patch(resp.data['url'], {'tests': {'test1': {'value': 99}}})
+        assert edit_resp.status_code == status.HTTP_200_OK, edit_resp.content
+        assert self.upload_ti().skipped
+
+    def test_unskip_by_sending_file(self):
+        """A skipped upload can still be given a file later"""
+        url = self.make_instance(skipped=True)
+        upload_data = json.dumps({"foo": 3.4}).encode()
+        new = {'tests': {'file_upload': {'value': base64.b64encode(upload_data), 'filename': "tmp.json"}}}
+        edit_resp = self.client.patch(url, new)
+        assert edit_resp.status_code == status.HTTP_200_OK, edit_resp.content
+        assert not self.upload_ti().skipped
+
+    def test_not_skipped_upload_still_needs_filename(self):
+        """The existing error is unchanged for an upload that isn't skipped"""
+        self.data['tests']['file_upload'].pop('filename')
+        resp = self.client.post(self.create_url, self.data)
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "missing the filename field" in resp.json()['non_field_errors'][0]
+
+        self.data['tests']['file_upload'] = {'skipped': False}
+        resp = self.client.post(self.create_url, self.data)
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "missing the filename field" in resp.json()['non_field_errors'][0]
