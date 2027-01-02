@@ -212,7 +212,6 @@ class PartsList(BaseListableView):
 
     # order_by = ['part_number']
     kwarg_filters = None
-    multi_separator = '<span class="padding-0-10">|</span>'
 
     fields = (
         'actions',
@@ -336,10 +335,8 @@ class PartsList(BaseListableView):
             # Users type these names in, so format_html escapes them; it also marks the cell safe, so that
             # listable renders the markup.
             text = format_html(
-                '<div style="display: inline-block; white-space: nowrap;">{}{}/{} <span class="badge">{}</span></div>',
-                site,
-                room_name,
-                loc or '',
+                '<div style="display: inline-block; white-space: nowrap;">{} <span class="badge">{}</span></div>',
+                f"{site}{room_name}/{loc}" if loc else f"{site}{room_name}",
                 quantity,
             )
             tmp_cache[part_id]['locations'].append(text)
@@ -353,7 +350,7 @@ class PartsList(BaseListableView):
             self._parts_locations_cache[part_id]['rooms'] = ', '.join(storages['rooms'])
 
     def part_number(self, part):
-        return part.part_number or mark_safe('<em>N/A</em>')
+        return part.part_number or format_html('<em>{}</em>', _("N/A"))
 
     def attachments(self, part):
         return listable_attachment_tags(part)

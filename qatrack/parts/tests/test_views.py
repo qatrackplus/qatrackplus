@@ -296,6 +296,13 @@ class TestPartsListCells(TestCase):
         assert 'Shelf &lt;i&gt;2&lt;/i&gt;' in cell
         assert '<b>' not in cell and '<i>' not in cell
 
+    def test_storage_without_a_location_has_no_trailing_slash(self):
+        storage = sl_utils.create_storage(room=sl_utils.create_room(name='Vault'), location=None)
+        p_models.PartStorageCollection.objects.create(part=self.part, storage=storage, quantity=1)
+        cell = self.view.format_col('locations', self.part)
+        assert 'Vault <span class="badge">1</span>' in cell
+        assert 'Vault/' not in cell
+
     def test_image_and_pdf_attachments_render(self):
         media = tempfile.TemporaryDirectory()
         self.addCleanup(media.cleanup)
