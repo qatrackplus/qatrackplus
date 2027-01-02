@@ -1,10 +1,12 @@
+import csv
 import json
+from io import StringIO
 from unittest import mock
 
 from django.contrib.auth.models import Permission, User
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db.models import Q
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -13,6 +15,7 @@ from qatrack.parts import models as p_models
 from qatrack.qa import models as qa_models
 from qatrack.qa.tests import utils as qa_utils
 from qatrack.qatrack_core.dates import format_as_date, format_datetime
+from qatrack.qatrack_core.tests.test_dateformats import reload_formats
 from qatrack.service_log import models, views
 from qatrack.service_log.tests import utils as sl_utils
 
@@ -862,6 +865,68 @@ class TestServiceLogViews(TestCase):
         self.assertTrue('%s,%s,0,1,1.00,0.00,1.00,0.00,1' % (self.usa2.unit.name, self.usa2.unit.type.name) in csv)
         self.assertTrue('%s,%s,0,2,2.00,0.00,2.00,0.00,2' % (self.usa3.unit.name, self.usa3.unit.type.name) in csv)
         self.assertTrue('Totals:,0.0,3,3.00,0.00,3.00,0.00,3' in csv)
+
+
+class TestServiceEventExport(TestCase):
+    """The PDF, CSV and Excel buttons on a service event export that event, and only that event."""
+
+    def setUp(self):
+        self.client.force_login(create_user(is_superuser=True))
+        self.se = sl_utils.create_service_event(problem_description="the exported one")
+
+    def export(self, report_format="csv"):
+        resp = self.client.get(reverse('sl_service_event_report', kwargs={'pk': self.se.pk}), {'type': report_format})
+        assert resp.status_code == 200
+        return resp.content
+
+    def rows(self):
+        return list(csv.reader(StringIO(self.export().decode())))
+
+    def exported_ids(self, rows=None):
+        rows = rows or self.rows()
+        header = next(i for i, row in enumerate(rows) if row and row[0] == "Service Event ID")
+        return [int(row[0]) for row in rows[header + 1:]]
+
+    def test_only_the_event(self):
+        """Not the unit's other events of the same day, whatever they have in common"""
+        usa = self.se.unit_service_area
+        common = {'service_type': self.se.service_type, 'datetime_service': self.se.datetime_service}
+        sl_utils.create_service_event(unit_service_area=usa, **common)
+        sl_utils.create_service_event(unit_service_area=sl_utils.create_unit_service_area(unit=usa.unit), **common)
+        assert self.exported_ids() == [self.se.pk]
+
+    def test_unit_no_longer_serviceable(self):
+        unit = self.se.unit_service_area.unit
+        unit.is_serviceable = False
+        unit.save()
+        rows = self.rows()
+        assert self.exported_ids(rows) == [self.se.pk]
+        units_row = next(row for row in rows if row and row[0] == "Unit(s):")
+        assert units_row[1].endswith(unit.name)
+        for report_format in ("xlsx", "pdf"):
+            assert self.export(report_format)
+
+    def test_header_names_the_events_own_details(self):
+        # A unit's service area (the link row) and the service area itself are different tables. The extra areas
+        # make their ids differ, so that passing one for the other is caught.
+        for __ in range(3):
+            sl_utils.create_service_area()
+        self.se.unit_service_area = sl_utils.create_unit_service_area()
+        self.se.save()
+        rows = self.rows()
+        assert ["Service Area:", self.se.unit_service_area.service_area.name] in rows
+        assert ["Service Type:", self.se.service_type.name] in rows
+
+    def test_day_first_date_format(self):
+        """An event early in the month isn't looked for on the wrong day when the site writes the day first"""
+        self.addCleanup(reload_formats)
+        self.se.datetime_service = timezone.make_aware(timezone.datetime(2026, 1, 5, 10, 30))
+        self.se.save()
+        with override_settings(QATRACK_DATETIME_FORMAT="%d/%m/%Y %H:%M", QATRACK_DATE_FORMAT="%d/%m/%Y"):
+            reload_formats()
+            rows = self.rows()
+        assert self.exported_ids(rows) == [self.se.pk]
+        assert ["Service Date:", "05/01/2026 - 05/01/2026"] in rows
 
 
 class TestServiceEventTemplateSearcher(TestCase):

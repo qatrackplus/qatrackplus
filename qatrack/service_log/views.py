@@ -2035,12 +2035,20 @@ def service_log_report(request, pk):
         'visible_to': [],
     }
 
+    unit = se.unit_service_area.unit
+    # The day without the time: with a time, the report's date range can read a day-first date month first.
+    se_day = format_as_date(se.datetime_service)
     report_opts = {
-        'datetime_service': "%s - %s" % (se_date, se_date),
-        'unit_service_area__unit': [se.unit_service_area.unit.id],
-        'unit_service_area__service_area': [se.unit_service_area],
-        'unit_service_area__service_type': [se.service_type],
+        'datetime_service': "%s - %s" % (se_day, se_day),
+        'unit_service_area__unit': [unit.id],
+        'unit_service_area__service_area': [se.unit_service_area.service_area_id],
+        'service_type': [se.service_type_id],
     }
     report = ServiceEventDetailsReport(base_opts=base_opts, report_opts=report_opts, user=request.user)
+
+    # The options fill the report's header, but alone they match the unit's other events that day and only offer
+    # serviceable units. Set these before rendering, which is when the filter set first reads them.
+    report.filter_set.queryset = report.filter_set.queryset.filter(pk=se.pk)
+    report.filter_set.form.fields['unit_service_area__unit'].choices = [(unit.id, unit.name)]
 
     return report.render_to_response(base_opts['report_format'])
