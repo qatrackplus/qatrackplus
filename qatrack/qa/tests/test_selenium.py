@@ -1230,7 +1230,61 @@ class TestPerformQC(BaseQATests):
         assert models.AutoSave.objects.filter(pk=auto.pk).count() == 0
 
 
+@pytest.mark.selenium
+class TestBooleanDefault(BaseQATests):
+    """A Boolean test opens on the answer its default gives, and on no answer otherwise (#680)"""
 
+    def setUp(self):
+        with transaction.atomic():
+            super().setUp()
+            self.group = utils.create_group()
+            for p in Permission.objects.all():
+                self.group.permissions.add(p)
+            self.user.groups.add(self.group)
+            self.test_list = utils.create_test_list()
+            self.tbool = utils.create_test(name="tbool", test_type=models.BOOLEAN)
+            utils.create_test_list_membership(self.test_list, self.tbool)
+            self.utc = utils.create_unit_test_collection(test_collection=self.test_list)
+            self.utc.visible_to.add(self.group)
+            self.url = reverse("perform_qa", kwargs={'pk': self.utc.pk})
+            models.TestInstanceStatus.objects.create(name="foo", slug="foo", is_default=True)
+
+    def selected(self, url=None):
+        """The value attributes of the checked radios, once the page has finished loading its defaults."""
+        self.login()
+        self.open(url or self.url)
+        radios = self.wait_for_elements(By.CSS_SELECTOR, "#tbool-row td.qa-value input[type=radio]", minimum=2)
+        self.wait_until(
+            # qa.js removes this class once the defaults (or the autosave) have been applied
+            lambda: self.driver.execute_script("return !document.body.classList.contains('loading');"),
+            "the perform page to finish setting default values",
+        )
+        return [r.get_attribute("value") for r in radios if r.is_selected()]
+
+    def set_default(self, procedure):
+        self.tbool.calculation_procedure = procedure
+        self.tbool.save()
+
+    def test_default_false_selects_no(self):
+        self.set_default("tbool = False")
+        assert self.selected() == ["0"]
+
+    def test_default_true_selects_yes(self):
+        self.set_default("tbool = True")
+        assert self.selected() == ["1"]
+
+    def test_any_other_default_selects_nothing(self):
+        self.set_default("tbool = 2")
+        assert self.selected() == []
+
+    def test_autosave_holding_a_js_boolean_selects_no(self):
+        """Autosaves written before the fix hold `false` for an untouched default of False."""
+        auto = models.AutoSave.objects.create(
+            unit_test_collection=self.utc, test_list=self.test_list, day=0,
+            created_by=self.user, modified_by=self.user,
+            data={'tests': {'tbool': False}, 'comments': {}, 'skips': {}, 'tli_comment': ''},
+        )
+        assert self.selected(self.url + "?autosave_id=%d" % auto.pk) == ["0"]
 
 
 def bulk_review_initialised(driver):

@@ -474,11 +474,18 @@ require(['jquery', 'lodash', 'moment', 'dropzone', 'autosize', 'cheekycheck', 'i
             self.value = value;
 
             if (tt === QAUtils.BOOLEAN){
-                if (_.isNull(value)){
-                    self.inputs.prop("checked",false);
-                }else{
-                    self.inputs[0].checked = value === 0;
-                    self.inputs[1].checked = !self.inputs[0].checked;
+                // Only exactly 0 (No) or 1 (Yes) selects a radio; anything
+                // else selects nothing rather than defaulting to "Yes", which
+                // is how a default of False came to show "Yes" (#680). The
+                // server now sends 0/1, but autosaves made before that hold
+                // a JS boolean, so true/false are still accepted.
+                if (typeof value === "boolean"){
+                    value = value ? 1 : 0;
+                }
+                self.value = (value === 0 || value === 1) ? value : null;
+                self.inputs.prop("checked", false);
+                if (self.value !== null){
+                    self.inputs.filter('[value="' + self.value + '"]').prop("checked", true);
                 }
             }else if (
                 tt === QAUtils.STRING ||

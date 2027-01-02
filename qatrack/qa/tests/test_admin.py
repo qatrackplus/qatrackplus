@@ -1,4 +1,5 @@
 import json
+from zoneinfo import ZoneInfo
 
 from django.contrib.admin.sites import AdminSite
 from django.contrib.contenttypes.models import ContentType
@@ -16,6 +17,7 @@ from qatrack.qa import admin as qa_admin
 from qatrack.qa import models as qa_models
 from qatrack.qa.tests import utils as qa_utils
 from qatrack.qa.utils import get_bool_tols, get_internal_user
+from qatrack.qatrack_core import scheduling
 from qatrack.service_log.tests import utils as sl_utils
 
 
@@ -1098,3 +1100,139 @@ class TestUnitTestInfoAdmin(TestCase):
         # Second change should have the values from after the first change as old values
         self.assertEqual(changes[1].reference.value, self.r_2.value)
         self.assertEqual(changes[1].tolerance, self.tol_2)
+
+
+class TestFrequencyForm(TestCase):
+    """A Frequency may be made of specific dates only (#654)"""
+
+    def form(self, recurrences):
+        return qa_admin.FrequencyForm(data={
+            'name': 'Specific dates',
+            'slug': 'specific-dates',
+            'recurrences': recurrences,
+            'window_end': 1,
+        })
+
+    def test_dates_only_saves(self):
+        form = self.form("RDATE:20260301T050000Z\nRDATE:20260601T040000Z\nRDATE:20260901T040000Z")
+        assert form.is_valid(), form.errors
+        frequency = form.save()
+        # 92 days from 1 March to 1 June, and 92 more to 1 September
+        frequency.refresh_from_db()
+        assert frequency.nominal_interval == 92
+
+    def test_dates_with_exclusion_saves(self):
+        form = self.form("RDATE:20260301T050000Z\nRDATE:20260601T040000Z\nEXDATE:20260401T040000Z")
+        assert form.is_valid(), form.errors
+
+    def test_rule_saves(self):
+        form = self.form("RRULE:FREQ=WEEKLY")
+        assert form.is_valid(), form.errors
+
+    def test_exclusions_only_fails(self):
+        form = self.form("EXDATE:20260401T040000Z")
+        assert not form.is_valid()
+        assert "exclusion rules only" in str(form.errors['recurrences'])
+
+    def test_every_date_excluded_fails(self):
+        form = self.form("RDATE:20260401T040000Z\nEXDATE:20260401T040000Z")
+        assert not form.is_valid()
+        assert "exclusion rules only" in str(form.errors['recurrences'])
+
+    def test_no_occurrences_fails(self):
+        form = self.form("")
+        assert not form.is_valid()
+        assert 'recurrences' in form.errors
+
+    def test_two_times_on_one_day_saves(self):
+        """Two dates on the same day are one gap of 0 days, not "zero occurences" """
+        form = self.form("RDATE:20260301T050000Z\nRDATE:20260301T170000Z")
+        assert form.is_valid(), form.errors
+
+    def test_same_day_dates_do_not_change_the_interval(self):
+        form = self.form("RDATE:20260301T050000Z\nRDATE:20260301T170000Z\nRDATE:20260601T040000Z")
+        assert form.is_valid(), form.errors
+        frequency = form.save()
+        frequency.refresh_from_db()
+        assert frequency.nominal_interval == 92
+
+    def test_every_date_excluded_by_exrule_fails(self):
+        # 1 and 8 March 2026 are both Sundays
+        form = self.form("RDATE:20260301T050000Z\nRDATE:20260308T050000Z\nEXRULE:FREQ=WEEKLY;BYDAY=SU")
+        assert not form.is_valid()
+        # "zero occurences" or "exclusion rules only": either way, not saved
+        assert 'recurrences' in form.errors
+
+    def test_some_dates_excluded_by_exrule_saves(self):
+        # 2 March 2026 is a Monday, so the Sunday exclusion leaves it
+        form = self.form("RDATE:20260301T050000Z\nRDATE:20260302T050000Z\nEXRULE:FREQ=WEEKLY;BYDAY=SU")
+        assert form.is_valid(), form.errors
+
+    def test_interval_exrule_excludes_the_same_dates_before_and_after_saving(self):
+        """An EXRULE with an INTERVAL counts from DTSTART, which is only set when the Frequency is created"""
+        # 1, 8 and 15 February 2026 are Sundays. Counting every 2nd Sunday from
+        # the stored DTSTART (1 Jan 2012) excludes the 8th and leaves the 1st and 15th.
+        form = self.form(
+            "RDATE:20260201T050000Z\nRDATE:20260208T050000Z\nRDATE:20260215T050000Z\n"
+            "EXRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU"
+        )
+        assert form.is_valid(), form.errors
+        before = scheduling.specific_dates(form.cleaned_data['recurrences'])
+        frequency = form.save()
+        frequency = qa_models.Frequency.objects.get(pk=frequency.pk)
+        assert scheduling.specific_dates(frequency.recurrences) == before
+        assert [d.astimezone(ZoneInfo("America/Toronto")).day for d in before] == [1, 15]
+        assert frequency.nominal_interval == 14
+        # saving again must not change it
+        frequency.save()
+        frequency.refresh_from_db()
+        assert frequency.nominal_interval == 14
+
+    def test_date_kept_by_the_stored_start_is_not_rejected(self):
+        """Counted from the first date, the EXRULE would exclude it; counted from the stored DTSTART it does not"""
+        form = self.form("RDATE:20260201T050000Z\nEXRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU")
+        assert form.is_valid(), form.errors
+
+    def test_exrule_excludes_the_same_dates_before_and_after_saving_in_daylight_time(self):
+        """A stored DTSTART is read back in UTC, where local midnight is an hour earlier in summer"""
+        # 7, 14 and 21 June 2026 are Sundays; midnight in Toronto is 04:00Z in June
+        form = self.form(
+            "RDATE:20260607T040000Z\nRDATE:20260614T040000Z\nRDATE:20260621T040000Z\n"
+            "EXRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU"
+        )
+        assert form.is_valid(), form.errors
+        before = scheduling.specific_dates(form.cleaned_data['recurrences'])
+        frequency = qa_models.Frequency.objects.get(pk=form.save().pk)
+        assert scheduling.specific_dates(frequency.recurrences) == before
+        assert [d.astimezone(ZoneInfo("America/Toronto")).day for d in before] == [7, 21]
+
+    def test_submitted_dtstart_does_not_change_the_interval(self):
+        """A new frequency is stored with DTSTART 2012-01-01, so a submitted one must not be used to check it"""
+        form = self.form(
+            "DTSTART:20260201T050000Z\n"
+            "RDATE:20260201T050000Z\nRDATE:20260208T050000Z\nRDATE:20260215T050000Z\n"
+            "EXRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU"
+        )
+        assert form.is_valid(), form.errors
+        frequency = qa_models.Frequency.objects.get(pk=form.save().pk)
+        assert frequency.nominal_interval == 14
+        frequency.save()
+        assert frequency.nominal_interval == 14
+
+    def test_submitted_dtstart_does_not_hide_that_every_date_is_excluded(self):
+        """Counted from the DTSTART it is stored with, the rule excludes Feb 8; counted from this one it doesn't"""
+        form = self.form(
+            "DTSTART:20260201T050000Z\nRDATE:20260208T050000Z\nEXRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU"
+        )
+        assert not form.is_valid()
+        assert 'recurrences' in form.errors
+
+    def test_dtstart_does_not_change_the_interval_without_the_form(self):
+        """The same, for a frequency created in code"""
+        recurrences = qa_admin.FrequencyForm().fields['recurrences'].clean(
+            "DTSTART:20260201T050000Z\n"
+            "RDATE:20260201T050000Z\nRDATE:20260208T050000Z\nRDATE:20260215T050000Z\n"
+            "EXRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU"
+        )
+        frequency = qa_models.Frequency.objects.create(name="f", slug="f", window_end=7, recurrences=recurrences)
+        assert frequency.nominal_interval == 14

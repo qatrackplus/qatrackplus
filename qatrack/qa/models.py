@@ -522,6 +522,10 @@ class Frequency(RecurrenceFieldMixin, models.Model):
     def save(self, *args, **kwargs):  # noqa: DJ012
         """Make sure all recurrences have a start date and calculate an
         approximate time between recurrences."""
+        if not self.pk:
+            # the interval depends on where exclusion rules are counted from, so
+            # set the start the new object is stored with before calculating it
+            self.relocalize_recurrence()
         self.nominal_interval = scheduling.calc_nominal_interval(self.recurrences)
         super().save(*args, **kwargs)
 

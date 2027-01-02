@@ -700,8 +700,16 @@ class CompositePerformer:
 
         Anything that is neither a string nor a date - a number, say - is left
         alone rather than guessed at, as is a test whose type is not known here.
+
+        **Booleans** are sent as ``0`` or ``1``. A default such as
+        ``your_bool_test = False`` would otherwise reach the page as JSON
+        ``false``, and the Boolean widget, whose inputs carry the values 0 and
+        1, showed "Yes" for it (#680). ``numpy.bool_`` is covered too.
         """
         test_type = self.test_types.get(slug)
+        if test_type == models.BOOLEAN and isinstance(result, bool | numpy.bool_):
+            return int(result)
+
         if test_type not in (models.DATE, models.DATETIME):
             return result
 
