@@ -9,6 +9,7 @@ from django.http import HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.template.loader import get_template
 from django.urls import resolve, reverse
+from django.utils.html import format_html, format_html_join
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy as _l
@@ -211,7 +212,6 @@ class PartsList(BaseListableView):
 
     # order_by = ['part_number']
     kwarg_filters = None
-    multi_separator = '<span class="padding-0-10">|</span>'
 
     fields = (
         'actions',
@@ -331,22 +331,26 @@ class PartsList(BaseListableView):
 
         tmp_cache = defaultdict(lambda: {'rooms': [], 'locations': []})
         for part_id, quantity, loc, site_name, room_name in psc:
-            site = "%s/" % site_name if site_name else ""
-            text = (
-                '<div style="display: inline-block; white-space: nowrap;">'
-                '%s%s/%s <span class="badge">%d</span>'
-                '</div>'
-            ) % (site, room_name, loc or "", quantity)
+            site = f"{site_name}/" if site_name else ""
+            # Users type these names in, so format_html escapes them; it also marks the cell safe, so that
+            # listable renders the markup.
+            text = format_html(
+                '<div style="display: inline-block; white-space: nowrap;">{} <span class="badge">{}</span></div>',
+                f"{site}{room_name}/{loc}" if loc else f"{site}{room_name}",
+                quantity,
+            )
             tmp_cache[part_id]['locations'].append(text)
             tmp_cache[part_id]['rooms'].append(f"{site}{room_name}")
 
         self._parts_locations_cache = defaultdict(dict)
         for part_id, storages in tmp_cache.items():
-            for storage_loc in ['locations', 'rooms']:
-                self._parts_locations_cache[part_id][storage_loc] = ', '.join(storages[storage_loc])
+            self._parts_locations_cache[part_id]['locations'] = format_html_join(
+                ', ', '{}', ((loc,) for loc in storages['locations'])
+            )
+            self._parts_locations_cache[part_id]['rooms'] = ', '.join(storages['rooms'])
 
     def part_number(self, part):
-        return part.part_number or "<em>N/A</em>"
+        return part.part_number or format_html('<em>{}</em>', _("N/A"))
 
     def attachments(self, part):
         return listable_attachment_tags(part)
