@@ -1,0 +1,26 @@
+{% load i18n %}
+<div class="module">
+  <h2>{{ label }} &middot; {{ value }}</h2>
+  <table>
+    <thead><tr>
+      {% include "admin/auth/user/_user_header.html" %}
+      <th scope="col">{% trans "Merge into" %}</th>
+    </tr></thead>
+    <tbody>
+      {% for account in accounts %}
+        <tr>
+          {% include "admin/auth/user/_user_cells.html" %}
+          <td>
+            {% if account != request.user %}
+              {% for target in accounts %}
+                {% if target != account and target.is_active %}
+                  <a href="{% url 'admin:auth_user_merge' target.pk account.pk %}">{{ target.username }}</a><br>
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

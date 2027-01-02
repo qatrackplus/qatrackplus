@@ -1,0 +1,1 @@
+* Active Directory, Windows integrated authentication and QATrack+ ADFS sign-ins now reuse an existing account when only the username's letter case differs and the match is unambiguous ([#772](https://github.com/qatrackplus/qatrackplus/issues/772)).

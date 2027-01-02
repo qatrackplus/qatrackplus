@@ -126,7 +126,7 @@ can provide a convenient way for your users to log into QATrack+ using their
 hospital network login.
 
 There are two backends you can potentially use for using ADFS for SSO.  There
-is the raw `django_adfs.backends.AdfsAuthCodeBackend` which you can read more
+is the raw ``django_auth_adfs.backend.AdfsAuthCodeBackend`` which you can read more
 about at https://django-auth-adfs.readthedocs.io/en/latest/settings_ref.html
 and there is the `qatrack.accounts.backends.QATrackAdfsAuthCodeBackend` which
 is a wrapper around the `AdfsAuthCodeBackend` with some QATrack+ specific
@@ -139,7 +139,7 @@ functionality added. In order to enable one of these backends you need to set yo
         'qatrack.accounts.backends.QATrackAccountBackend',
         'qatrack.accounts.backends.QATrackAdfsAuthCodeBackend',
         # or comment above and uncomment below
-        # 'django_adfs.backends.AdfsAuthCodeBackend'
+        # 'django_auth_adfs.backend.AdfsAuthCodeBackend'
     ]
 
 
@@ -188,6 +188,98 @@ Copy the following lines to your `local_settings.py` file:
 
 If you require a different configuration for some reason, more options and settings
 are described in https://django-auth-adfs.readthedocs.io/en/latest/settings_ref.html
+
+
+Moving existing users to Active Directory or ADFS
+-------------------------------------------------
+
+Before switching sign-in methods, compare each person's QATrack+ username
+with the name the directory will supply. A different account starts with
+an empty history, while the person's previous records and permissions
+stay with the original account.
+
+How names match
+...............
+
+The QATrack+ Active Directory, Windows integrated authentication and ADFS
+backends look up the username after cleaning it. An exact match wins.
+If the only match for ``JSmith`` is ``jsmith``, QATrack+ uses that account
+and preserves its spelling. If both ``jsmith`` and ``JSMITH`` exist, a login
+as ``JSmith`` logs a warning and follows the usual new account rules.
+
+QATrack+ checks database matches by comparing the lowercase spellings.
+Accents and the dotless ``ı`` matter. For example, ``admın`` and ``admin``
+are different usernames. Some databases, including SQLite, only ignore
+case for ASCII letters. A domain prefix, an email suffix or a different
+spelling can still lead to a new account. Email addresses are never used
+to match a sign-in.
+
+Before the switch
+.................
+
+1. Ask your directory administrator to confirm the sign-in name. For AD,
+   check the account name (usually ``sAMAccountName``) against what the user
+   enters. For Windows, check the username the web server passes through.
+   For ADFS, check the value of the claim named by
+   ``AUTH_ADFS['USERNAME_CLAIM']`` (often ``winaccountname``) on a test login.
+2. Check the cleaning settings in ``local_settings.py``. AD and Windows use
+   the ``AD_CLEAN_USERNAME`` function if supplied. Otherwise they remove
+   ``CLEAN_USERNAME_STRING`` and ``AD_CLEAN_USERNAME_STRING``. The QATrack+
+   ADFS backend uses ``ACCOUNTS_CLEAN_USERNAME`` if supplied, otherwise it
+   removes ``CLEAN_USERNAME_STRING``. For example, setting
+   ``AD_CLEAN_USERNAME_STRING = 'HQ/'`` turns ``HQ/jsmith`` into ``jsmith``.
+   Make sure cleaning leaves a distinct username for each person.
+3. In the admin Users list, rename each existing account to match the
+   cleaned name before enabling directory sign-in. Keep the existing record
+   so its history and permissions stay together.
+4. For ADFS, set ``"CREATE_NEW_USERS": False`` in ``AUTH_ADFS`` during the
+   switch. An unmatched sign-in will fail instead of creating an account.
+   The plain ``django_auth_adfs.backend.AdfsAuthCodeBackend`` uses an exact
+   lookup. Disabling account creation is its only protection against new
+   duplicates. Use ``qatrack.accounts.backends.QATrackAdfsAuthCodeBackend``
+   for the case matching described above.
+
+Combining accounts
+..................
+
+.. warning::
+
+   Back up the database before merging. Verify that both accounts belong
+   to the same person and review the access they will gain. There is no
+   automatic undo.
+
+As a superuser, open Users in the admin and choose Find duplicate accounts.
+The page lists matches by username or email, ignoring case. People can
+share an email address, so check each pair. Choose the account to keep
+under Merge into. You can also select any two users in the list and choose
+Merge the two selected users. Check the preview and swap the accounts if
+needed before confirming.
+
+From the command line, give the username to keep first and the duplicate
+second. For example, to move records from ``JSmith`` to ``jsmith``, preview
+the changes and then run the command again to confirm.
+
+.. code-block:: console
+
+    python manage.py merge_users jsmith JSmith --dry-run
+    python manage.py merge_users jsmith JSmith
+
+Use ``--ids`` for numeric user IDs. The command asks for confirmation
+unless you supply ``--no-input``. Keeping an inactive account requires
+``--allow-inactive-keep`` and leaves it inactive.
+
+The kept account gains the duplicate's groups and direct permissions.
+Its username, password, name, email, staff and superuser flags stay
+unchanged. QATrack+ moves references such as QC history and service
+records. If a unique entry already exists on the kept account, the
+conflicting entry stays with the duplicate. The duplicate's API token
+also stays with it so its holder cannot access the kept account.
+
+QATrack+ deactivates the duplicate and gives it a name such as
+``JSmith.merged-42``, freeing its former username. If the directory name
+differs from the kept username by more than letter case, rename the kept
+account to the cleaned directory name before the next sign-in. Confirm
+that the user sees their previous history and has the expected access.
 
 
 Mapping Active Directory Groups to QATrack+ Groups

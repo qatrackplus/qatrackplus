@@ -1,0 +1,1 @@
+* The `merge_users` command lets administrators preview and combine duplicate accounts while preserving their history, groups and permissions ([#772](https://github.com/qatrackplus/qatrackplus/issues/772)).

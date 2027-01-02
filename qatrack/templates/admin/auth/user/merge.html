@@ -1,0 +1,49 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block breadcrumbs %}{% include "admin/auth/user/_merge_breadcrumbs.html" %}{% endblock %}
+{% block content %}
+  <p>{% trans "Preview only. Back up the database before merging. There is no automatic undo." %}</p>
+  <table>
+    <thead><tr>
+      <th scope="col">{% trans "Action" %}</th>
+      {% include "admin/auth/user/_user_header.html" %}
+    </tr></thead>
+    <tbody>
+      <tr><th scope="row">{% trans "Keep" %}</th>{% include "admin/auth/user/_user_cells.html" with account=keep %}</tr>
+      <tr><th scope="row">{% trans "Deactivate" %}</th>{% include "admin/auth/user/_user_cells.html" with account=duplicate %}</tr>
+    </tbody>
+  </table>
+  {% if duplicate.is_active and keep != request.user %}
+    <p><a href="{% url 'admin:auth_user_merge' duplicate.pk keep.pk %}">{% trans "Keep the other account instead" %}</a></p>
+  {% endif %}
+  <p>{% blocktrans with old=result.old_username new=result.new_username %}The duplicate will be renamed from {{ old }} to {{ new }}.{% endblocktrans %}</p>
+  {% if rename_needed %}
+    <p>{% trans "After merging, rename the kept account to the directory username if it differs beyond letter case." %}</p>
+  {% endif %}
+  <h2>{% trans "Access gained by the kept account" %}</h2>
+  <p>{% trans "Passwords, staff and superuser flags are not copied." %}</p>
+  <p>{% trans "Groups" %} &middot; {{ result.groups|join:", "|default:"-" }}</p>
+  <p>{% trans "Permissions" %} &middot; {{ result.permissions|join:", "|default:"-" }}</p>
+  <h2>{% trans "Records to move" %}</h2>
+  <ul>
+    {% for label, count in result.moved.items %}
+      <li>{{ label }} &middot; {{ count }}</li>
+    {% empty %}
+      <li>{% trans "No records to move." %}</li>
+    {% endfor %}
+  </ul>
+  {% if result.not_moved %}
+    <h2>{% trans "Records left with the duplicate" %}</h2>
+    <ul>
+      {% for label, count, reason in result.not_moved %}
+        <li>{{ label }} &middot; {{ count }} &middot; {{ reason }}</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+  <form method="post">
+    {% csrf_token %}
+    <input type="submit" class="default" value="{% trans 'Merge accounts' %}">
+    <a href="{% url 'admin:auth_user_changelist' %}">{% trans "Cancel" %}</a>
+  </form>
+{% endblock %}

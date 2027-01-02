@@ -1,0 +1,12 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block breadcrumbs %}{% include "admin/auth/user/_merge_breadcrumbs.html" %}{% endblock %}
+{% block content %}
+  <p>{% trans "Check that both accounts belong to the same person. Choose a username under Merge into to preview the change." %}</p>
+  {% for label, value, accounts in groups %}
+    {% include "admin/auth/user/_duplicate_group.html" %}
+  {% empty %}
+    <p>{% trans "No duplicate accounts found." %}</p>
+  {% endfor %}
+{% endblock %}
