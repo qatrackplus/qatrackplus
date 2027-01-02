@@ -1,0 +1,1 @@
+* **Parts**: In the admin, the *Add room* page and an existing room's page open again. On 4.0 both failed with a server error, because the blank row offered for a new storage location tried to list its parts before it existed.
